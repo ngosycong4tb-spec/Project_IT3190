@@ -1,0 +1,6 @@
+downloaded_at,source,start_date,end_date,rows,status,file
+2026-12-08T03:05:25,open-meteo previous-runs,2022-01-13,2022-12-31,8472,200,data\raw\forecast\2022-01-13_2022-12-31.csv
+2026-12-08T03:05:29,open-meteo previous-runs,2023-01-01,2023-12-31,8760,200,data\raw\forecast\2023-01-01_2023-12-31.csv
+2026-12-08T03:05:32,open-meteo previous-runs,2024-01-01,2024-12-31,8784,200,data\raw\forecast\2024-01-01_2024-12-31.csv
+2026-12-08T03:05:36,open-meteo previous-runs,2025-01-01,2025-12-31,8760,200,data\raw\forecast\2025-01-01_2025-12-31.csv
+2026-12-08T03:05:40,open-meteo previous-runs,2026-01-01,2026-12-08,8208,200,data\raw\forecast\2026-01-01_2026-12-08.csv

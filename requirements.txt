@@ -1,6 +1,9 @@
 # Moi thanh vien them thu vien cua minh vao dung muc (khong xoa dong cua nguoi khac)
 
 # TV1 - thu thap du lieu
+requests>=2.31
+pandas>=2.0
+python-dotenv>=1.0
 
 # TV2 - tien xu ly
 
