@@ -1,0 +1,11 @@
+# Moi thanh vien them thu vien cua minh vao dung muc (khong xoa dong cua nguoi khac)
+
+# TV1 - thu thap du lieu
+
+# TV2 - tien xu ly
+
+# TV3 - EDA va hoi quy
+
+# TV4 - AQI va phan loai
+
+# TV5 - pipeline va giao dien

@@ -1,0 +1,22 @@
+# Bi mat - KHONG BAO GIO commit
+.env
+
+# Du lieu sinh lai duoc (chay src/preprocess.py)
+data/processed/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Mo hinh da train (sinh lai duoc, file lon)
+models/*.pkl
+models/*.joblib
+
+# He dieu hanh / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

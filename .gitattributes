@@ -1,0 +1,7 @@
+# Thong nhat ky tu xuong dong giua Windows / macOS / Linux
+* text=auto
+*.py text eol=lf
+*.md text eol=lf
+# Du lieu CSV va bao cao tu sinh: giu nguyen tung byte
+*.csv -text
+data/*.txt -text
