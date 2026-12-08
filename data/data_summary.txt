@@ -1,0 +1,129 @@
+BAO CAO KIEM TRA DU LIEU - TV1 (Thu thap du lieu)
+Nguon: Weatherbit API v2.0 /history/airquality va /history/hourly
+Toa do: lat=21.0285, lon=105.8542 (Ha Noi)
+Thong tin tra ve tu API (airquality): city_name=Hoàn Kiếm; timezone=Asia/Ho_Chi_Minh; lat=21.0285; lon=105.8542
+
+=== CHAT LUONG KHONG KHI (airquality_hanoi.csv) ===
+  So file thang: 60
+  So ban ghi sau khi bo trung lap: 42961 (bo 63 dong trung ts)
+  Khoang thoi gian (UTC):  2022-01-12 17:00:00 -> 2026-12-07 17:00:00
+  Khoang thoi gian (gio HN): 2022-01-13 00:00:00 -> 2026-12-08 00:00:00
+  So gio ly thuyet: 42961; thieu 0 gio (0.00%)
+  ts (Unix) khop timestamp_utc: 100.00% dong
+  timestamp_local - timestamp_utc (gio): +7h: 42961 dong
+  Cac doan bi thieu dai nhat:
+    (khong thieu gio nao)
+  Gia tri thieu (NaN) theo cot: aqi=2, pm25=2, pm10=2, o3=74, no2=74, so2=74, co=74
+  Thong ke mo ta:
+            mean     std  min     50%      max
+    aqi   122.71   55.22  4.0  112.00    500.0
+    pm25   49.74   38.17  1.0   39.33    457.0
+    pm10   67.97   65.15  1.0   52.30   1103.0
+    o3     51.53   41.99  0.0   40.00    700.0
+    no2    30.76   33.29  0.0   20.30    894.0
+    so2    54.95   55.33  0.0   43.00    721.0
+    co    608.13  916.81  0.0  200.80  15956.2
+  Gia tri am bat thuong: khong co
+
+=== THOI TIET (weather_hanoi.csv) ===
+  So file thang: 60
+  So ban ghi sau khi bo trung lap: 42960 (bo 0 dong trung ts)
+  Khoang thoi gian (UTC):  2022-01-13 00:00:00 -> 2026-12-07 23:00:00
+  Khoang thoi gian (gio HN): 2022-01-13 07:00:00 -> 2026-12-08 06:00:00
+  So gio ly thuyet: 42960; thieu 0 gio (0.00%)
+  ts (Unix) khop timestamp_utc: 100.00% dong
+  timestamp_local - timestamp_utc (gio): +7h: 42960 dong
+  Cac doan bi thieu dai nhat:
+    (khong thieu gio nao)
+  Gia tri thieu (NaN) theo cot: temp=4, app_temp=4, rh=4, dewpt=4, pres=4, slp=4, wind_spd=4, wind_gust_spd=4, wind_dir=4, clouds=4, vis=11, uv=4, snow=4
+  revision_status: final=42816, interim=144
+  Thong ke mo ta:
+                      mean     std    min     50%     max
+    temp             25.10    5.50    7.0    25.9    41.1
+    app_temp         27.93    8.34    6.6    26.8    52.7
+    rh               78.59   15.02   17.0    83.0   100.0
+    dewpt            20.77    5.81   -6.9    22.9    29.6
+    pres           1009.86    7.23  983.0  1010.0  1033.0
+    slp            1010.73    7.22  984.0  1010.0  1034.0
+    wind_spd          1.85    0.93    0.0     2.0    12.4
+    wind_gust_spd     4.51    2.11    0.2     4.4    25.6
+    wind_dir        175.66   98.53    0.0   144.0   360.0
+    precip            0.30    1.10    0.0     0.0    40.0
+    clouds           62.15   36.05    0.0    75.0   100.0
+    vis              11.41    3.37    0.0    10.0    16.0
+    uv                1.34    1.95    0.0     0.6    12.1
+    solar_rad       172.64  256.49    0.0    18.0  1062.0
+    ghi             291.31  369.26    0.0     8.5  1062.0
+    dni             379.46  407.16    0.0    78.5   956.0
+    dhi              47.61   51.88    0.0    14.5   128.0
+    snow              0.00    0.00    0.0     0.0     0.0
+  Gia tri am bat thuong: khong co
+
+=== GHEP HAI BANG THEO ts ===
+  So gio co ca hai bang: 42954
+  Chi co trong airquality: 7
+  Chi co trong weather: 6
+
+=== SO BAN GHI THEO THANG (gio Ha Noi) ===
+                  airquality  weather
+  datetime_local                     
+  2022-01                456      449
+  2022-02                672      672
+  2022-03                744      744
+  2022-04                720      720
+  2022-05                744      744
+  2022-06                720      720
+  2022-07                744      744
+  2022-08                744      744
+  2022-09                720      720
+  2022-10                744      744
+  2022-11                720      720
+  2022-12                744      744
+  2023-01                744      744
+  2023-02                672      672
+  2023-03                744      744
+  2023-04                720      720
+  2023-05                744      744
+  2023-06                720      720
+  2023-07                744      744
+  2023-08                744      744
+  2023-09                720      720
+  2023-10                744      744
+  2023-11                720      720
+  2023-12                744      744
+  2024-01                744      744
+  2024-02                696      696
+  2024-03                744      744
+  2024-04                720      720
+  2024-05                744      744
+  2024-06                720      720
+  2024-07                744      744
+  2024-08                744      744
+  2024-09                720      720
+  2024-10                744      744
+  2024-11                720      720
+  2024-12                744      744
+  2025-01                744      744
+  2025-02                672      672
+  2025-03                744      744
+  2025-04                720      720
+  2025-05                744      744
+  2025-06                720      720
+  2025-07                744      744
+  2025-08                744      744
+  2025-09                720      720
+  2025-10                744      744
+  2025-11                720      720
+  2025-12                744      744
+  2026-01                744      744
+  2026-02                672      672
+  2026-03                744      744
+  2026-04                720      720
+  2026-05                744      744
+  2026-06                720      720
+  2026-07                744      744
+  2026-08                744      744
+  2026-09                720      720
+  2026-10                744      744
+  2026-11                720      720
+  2026-12                169      175
