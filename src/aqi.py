@@ -1,0 +1,526 @@
+"""
+TV4 - Tính chỉ số AQI theo chuẩn US EPA, NowCast 12h, phân loại 5 mức ô nhiễm
+và đánh giá hiệu năng phân loại cho bài toán dự báo PM2.5 (1h - 7 ngày).
+
+Cách chạy thử trên dữ liệu lịch sử của TV1:
+    python src/aqi.py
+"""
+
+import math
+import os
+from typing import Dict, List, Optional, Sequence, Union
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import seaborn as sns
+from sklearn.metrics import (
+    accuracy_score,
+    classification_report,
+    confusion_matrix,
+    f1_score,
+)
+
+# ==============================================================================
+# 1. BẢNG BREAKPOINT US EPA
+# Mỗi tuple: (BP_Lo, BP_Hi, I_Lo, I_Hi)
+# ==============================================================================
+PM25_BREAKPOINTS_2012 = [
+    (0.0, 12.0, 0, 50),
+    (12.1, 35.4, 51, 100),
+    (35.5, 55.4, 101, 150),
+    (55.5, 150.4, 151, 200),
+    (150.5, 250.4, 201, 300),
+    (250.5, 350.4, 301, 400),
+    (350.5, 500.4, 401, 500),
+]
+
+PM25_BREAKPOINTS_2024 = [
+    (0.0, 9.0, 0, 50),
+    (9.1, 35.4, 51, 100),
+    (35.5, 55.4, 101, 150),
+    (55.5, 125.4, 151, 200),
+    (125.5, 225.4, 201, 300),
+    (225.5, 325.4, 301, 500),
+]
+
+OTHER_EPA_BREAKPOINTS: Dict[str, List[tuple]] = {
+    # PM10 (24h) - ug/m3 (cắt phần nguyên)
+    "pm10": [
+        (0, 54, 0, 50),
+        (55, 154, 51, 100),
+        (155, 254, 101, 150),
+        (255, 354, 151, 200),
+        (355, 424, 201, 300),
+        (425, 504, 301, 400),
+        (505, 604, 401, 500),
+    ],
+    # O3 (8h) - ppb (cắt phần nguyên)
+    "o3_ppb": [
+        (0, 54, 0, 50),
+        (55, 70, 51, 100),
+        (71, 85, 101, 150),
+        (86, 105, 151, 200),
+        (106, 200, 201, 300),
+    ],
+    # NO2 (1h) - ppb (cắt phần nguyên)
+    "no2_ppb": [
+        (0, 53, 0, 50),
+        (54, 100, 51, 100),
+        (101, 360, 101, 150),
+        (361, 649, 151, 200),
+        (650, 1249, 201, 300),
+        (1250, 1649, 301, 400),
+        (1650, 2049, 401, 500),
+    ],
+    # SO2 (1h) - ppb (cắt phần nguyên)
+    "so2_ppb": [
+        (0, 35, 0, 50),
+        (36, 75, 51, 100),
+        (76, 185, 101, 150),
+        (186, 304, 151, 200),
+        (305, 604, 201, 300),
+        (605, 804, 301, 400),
+        (805, 1004, 401, 500),
+    ],
+    # CO (8h) - ppm (cắt 1 chữ số thập phân)
+    "co_ppm": [
+        (0.0, 4.4, 0, 50),
+        (4.5, 9.4, 51, 100),
+        (9.5, 12.4, 101, 150),
+        (12.5, 15.4, 151, 200),
+        (15.5, 30.4, 201, 300),
+        (30.5, 40.4, 301, 400),
+        (40.5, 50.4, 401, 500),
+    ],
+}
+
+TRUNCATE_DECIMALS = {
+    "pm25": 1,
+    "pm10": 0,
+    "o3_ppb": 0,
+    "no2_ppb": 0,
+    "so2_ppb": 0,
+    "co_ppm": 1,
+}
+
+# Phân loại 5 mức theo đề tài nhóm (gộp AQI > 200 vào mức "Rất xấu")
+AQI_5_LEVELS = [
+    {
+        "level_id": 0,
+        "label": "Tốt",
+        "min_aqi": 0,
+        "max_aqi": 50,
+        "color": "#00E400",
+        "advice": "Chất lượng không khí tốt, phù hợp mọi hoạt động ngoài trời.",
+    },
+    {
+        "level_id": 1,
+        "label": "Trung bình",
+        "min_aqi": 51,
+        "max_aqi": 100,
+        "color": "#FFFF00",
+        "advice": "Chấp nhận được; nhóm nhạy cảm nên hạn chế vận động mạnh ngoài trời.",
+    },
+    {
+        "level_id": 2,
+        "label": "Kém",
+        "min_aqi": 101,
+        "max_aqi": 150,
+        "color": "#FF7E00",
+        "advice": "Trẻ em, người già và người có bệnh hô hấp nên hạn chế ra ngoài.",
+    },
+    {
+        "level_id": 3,
+        "label": "Xấu",
+        "min_aqi": 151,
+        "max_aqi": 200,
+        "color": "#FF0000",
+        "advice": "Mọi người nên hạn chế hoạt động ngoài trời, đeo khẩu trang lọc bụi mịn.",
+    },
+    {
+        "level_id": 4,
+        "label": "Rất xấu",
+        "min_aqi": 201,
+        "max_aqi": 500,
+        "color": "#8F3F97",
+        "advice": "Cảnh báo sức khỏe nghiêm trọng: tránh ra ngoài, đóng kín cửa và lọc không khí.",
+    },
+]
+
+LEVEL_NAMES = [item["label"] for item in AQI_5_LEVELS]
+KEY_HORIZONS = [1, 3, 6, 12, 24, 48, 72, 120, 168]
+
+
+# ==============================================================================
+# 2. HÀM TIỆN ÍCH & QUY ĐỔI ĐƠN VỊ (airquality_hanoi.csv đều là ug/m3)
+# ==============================================================================
+def truncate_value(value: float, decimals: int) -> float:
+    """Cắt thập phân (không làm tròn lên) đúng quy định US EPA."""
+    factor = 10 ** decimals
+    return math.trunc(value * factor) / factor
+
+
+def ugm3_to_ppb(ugm3: float, molar_mass: float) -> float:
+    """Quy đổi ug/m3 sang ppb ở điều kiện chuẩn 25°C, 1 atm (V_mol = 24.45)."""
+    return (ugm3 * 24.45) / molar_mass
+
+
+def convert_gas_ugm3_to_epa(
+    o3: Optional[float] = None,
+    no2: Optional[float] = None,
+    so2: Optional[float] = None,
+    co: Optional[float] = None,
+) -> Dict[str, Optional[float]]:
+    """Đổi O3, NO2, SO2 (ug/m3 -> ppb) và CO (ug/m3 -> ppm)."""
+    return {
+        "o3_ppb": ugm3_to_ppb(o3, 48.00) if o3 is not None and not pd.isna(o3) else None,
+        "no2_ppb": ugm3_to_ppb(no2, 46.01) if no2 is not None and not pd.isna(no2) else None,
+        "so2_ppb": ugm3_to_ppb(so2, 64.07) if so2 is not None and not pd.isna(so2) else None,
+        "co_ppm": (ugm3_to_ppb(co, 28.01) / 1000.0) if co is not None and not pd.isna(co) else None,
+    }
+
+
+def _get_breakpoints(pollutant: str, pm25_standard: str = "2012") -> List[tuple]:
+    if pollutant == "pm25":
+        if pm25_standard == "2024":
+            return PM25_BREAKPOINTS_2024
+        if pm25_standard == "2012":
+            return PM25_BREAKPOINTS_2012
+        raise ValueError("pm25_standard chỉ nhận '2012' hoặc '2024'")
+    if pollutant not in OTHER_EPA_BREAKPOINTS:
+        raise ValueError(f"Không hỗ trợ chất ô nhiễm: '{pollutant}'")
+    return OTHER_EPA_BREAKPOINTS[pollutant]
+
+
+# ==============================================================================
+# 3. TÍNH AQI TỪNG CHẤT, AQI TỔNG HỢP & NOWCAST 12H
+# ==============================================================================
+def calculate_sub_aqi(
+    concentration: Optional[float],
+    pollutant: str,
+    pm25_standard: str = "2012",
+) -> float:
+    """
+    Tính chỉ số AQI phụ của 1 chất ô nhiễm.
+    - Chặn giá trị âm về 0 (phòng trường hợp Hồi quy tuyến tính dự đoán âm).
+    - Chặn giá trị vượt ngưỡng cao nhất của bảng EPA về 500.
+    """
+    if concentration is None or pd.isna(concentration):
+        return np.nan
+
+    c = max(0.0, float(concentration))
+    c_trunc = truncate_value(c, TRUNCATE_DECIMALS[pollutant])
+    breakpoints = _get_breakpoints(pollutant, pm25_standard=pm25_standard)
+
+    for bp_lo, bp_hi, i_lo, i_hi in breakpoints:
+        if bp_lo <= c_trunc <= bp_hi:
+            aqi = ((i_hi - i_lo) / (bp_hi - bp_lo)) * (c_trunc - bp_lo) + i_lo
+            return float(round(aqi))
+
+    if c_trunc > breakpoints[-1][1]:
+        return 500.0
+
+    return np.nan
+
+
+def pm25_to_aqi(pm25: Optional[float], pm25_standard: str = "2012") -> float:
+    """Tính AQI nhanh chỉ từ PM2.5 (dùng cho kết quả dự đoán của TV3 và giao diện TV5)."""
+    return calculate_sub_aqi(pm25, "pm25", pm25_standard=pm25_standard)
+
+
+def calculate_composite_aqi(
+    pm25: Optional[float] = None,
+    pm10: Optional[float] = None,
+    o3: Optional[float] = None,
+    no2: Optional[float] = None,
+    so2: Optional[float] = None,
+    co: Optional[float] = None,
+    pm25_standard: str = "2012",
+) -> Dict[str, Union[float, str, None, Dict[str, float]]]:
+    """
+    Tính AQI tổng hợp = max(Sub-AQI của các chất).
+    Tất cả đầu vào theo đơn vị ug/m3 giống hệt file data/airquality_hanoi.csv.
+    """
+    gas_epa = convert_gas_ugm3_to_epa(o3=o3, no2=no2, so2=so2, co=co)
+    inputs = {"pm25": pm25, "pm10": pm10, **gas_epa}
+
+    sub_aqis: Dict[str, float] = {}
+    for pol, val in inputs.items():
+        if val is not None and not pd.isna(val):
+            sub_val = calculate_sub_aqi(val, pol, pm25_standard=pm25_standard)
+            if not pd.isna(sub_val):
+                sub_aqis[pol] = sub_val
+
+    if not sub_aqis:
+        return {"aqi": np.nan, "dominant_pollutant": None, "sub_aqis": {}}
+
+    dominant = max(sub_aqis, key=sub_aqis.get)
+    return {
+        "aqi": sub_aqis[dominant],
+        "dominant_pollutant": dominant,
+        "sub_aqis": sub_aqis,
+    }
+
+
+def compute_nowcast_pm25(pm25_12h: Sequence[Optional[float]]) -> float:
+    """
+    Tính nồng độ PM2.5 NowCast theo chuẩn US EPA từ chuỗi 12 giờ gần nhất.
+    Thứ tự đầu vào: từ CŨ NHẤT đến MỚI NHẤT [t-11, ..., t-1, t].
+    """
+    if len(pm25_12h) == 0:
+        return np.nan
+
+    recent_12 = list(pm25_12h[-12:])[::-1]  # index 0 là giờ mới nhất t
+
+    # Quy tắc EPA: ít nhất 2 trong 3 giờ gần nhất phải hợp lệ
+    valid_last_3 = sum(1 for x in recent_12[:3] if x is not None and not pd.isna(x))
+    if valid_last_3 < 2:
+        return np.nan
+
+    valid_pairs = [
+        (i, max(0.0, float(x)))
+        for i, x in enumerate(recent_12)
+        if x is not None and not pd.isna(x)
+    ]
+    values = [v for _, v in valid_pairs]
+    c_max, c_min = max(values), min(values)
+    if c_max == 0:
+        return 0.0
+
+    w = max(0.5, 1.0 - (c_max - c_min) / c_max)
+    if math.isclose(w, 0.5):
+        num = sum(v * (0.5 ** (i + 1)) for i, v in valid_pairs)
+        den = sum(0.5 ** (i + 1) for i, _ in valid_pairs)
+    else:
+        num = sum(v * (w ** i) for i, v in valid_pairs)
+        den = sum(w ** i for i, _ in valid_pairs)
+
+    return truncate_value(num / den, 1)
+
+
+def compute_nowcast_series(pm25_series: pd.Series) -> pd.Series:
+    """Tính chuỗi PM2.5 NowCast trượt 12 giờ cho toàn bộ cột Series."""
+    arr = pm25_series.to_numpy(dtype=float)
+    out = np.full(len(arr), np.nan)
+    for idx in range(len(arr)):
+        start = max(0, idx - 11)
+        out[idx] = compute_nowcast_pm25(arr[start : idx + 1])
+    return pd.Series(out, index=pm25_series.index, name="pm25_nowcast")
+
+
+# ==============================================================================
+# 4. PHÂN LOẠI 5 MỨC Ô NHIỄM (CHUẨN CHO TV5 GẮN LÊN GIAO DIỆN)
+# ==============================================================================
+def classify_aqi(aqi: Optional[float]) -> Dict[str, Union[int, str, float]]:
+    """Phân loại AQI thành 5 mức: Tốt, Trung bình, Kém, Xấu, Rất xấu."""
+    if aqi is None or pd.isna(aqi):
+        return {
+            "aqi": np.nan,
+            "level_id": -1,
+            "label": "Không xác định",
+            "color": "#CCCCCC",
+            "advice": "Thiếu dữ liệu để đánh giá chất lượng không khí.",
+        }
+
+    val = max(0.0, float(aqi))
+    for item in AQI_5_LEVELS:
+        if val <= item["max_aqi"]:
+            return {
+                "aqi": int(round(val)),
+                "level_id": item["level_id"],
+                "label": item["label"],
+                "color": item["color"],
+                "advice": item["advice"],
+            }
+
+    last = AQI_5_LEVELS[-1]
+    return {
+        "aqi": int(round(val)),
+        "level_id": last["level_id"],
+        "label": last["label"],
+        "color": last["color"],
+        "advice": last["advice"],
+    }
+
+
+def predict_pm25_to_output(
+    pm25: Optional[float],
+    pm25_standard: str = "2012",
+) -> Dict[str, Union[int, str, float]]:
+    """Hàm 1-chạm cho TV5: nhập PM2.5 dự đoán -> trả về PM2.5, AQI, mức, màu, khuyến nghị."""
+    aqi_val = pm25_to_aqi(pm25, pm25_standard=pm25_standard)
+    res = classify_aqi(aqi_val)
+    res["pm25"] = None if (pm25 is None or pd.isna(pm25)) else round(max(0.0, float(pm25)), 2)
+    return res
+
+
+# ==============================================================================
+# 5. ĐÁNH GIÁ PHÂN LOẠI (ACCURACY, F1, CONFUSION MATRIX) TỪ 1H ĐẾN 7 NGÀY
+# ==============================================================================
+def evaluate_classification(
+    y_true_pm25: Sequence[float],
+    y_pred_pm25: Sequence[float],
+    pm25_standard: str = "2012",
+) -> dict:
+    """Đánh giá phân loại 5 mức từ chuỗi PM2.5 thực tế và PM2.5 dự đoán."""
+    y_true = np.array(
+        [classify_aqi(pm25_to_aqi(v, pm25_standard))["level_id"] for v in y_true_pm25]
+    )
+    y_pred = np.array(
+        [classify_aqi(pm25_to_aqi(v, pm25_standard))["level_id"] for v in y_pred_pm25]
+    )
+
+    mask = (y_true >= 0) & (y_pred >= 0)
+    y_true, y_pred = y_true[mask], y_pred[mask]
+
+    cm = confusion_matrix(y_true, y_pred, labels=[0, 1, 2, 3, 4])
+    report = classification_report(
+        y_true,
+        y_pred,
+        labels=[0, 1, 2, 3, 4],
+        target_names=LEVEL_NAMES,
+        zero_division=0,
+        output_dict=True,
+    )
+
+    return {
+        "n_samples": int(len(y_true)),
+        "accuracy": round(float(accuracy_score(y_true, y_pred)), 4),
+        "macro_f1": round(float(f1_score(y_true, y_pred, average="macro", zero_division=0)), 4),
+        "weighted_f1": round(float(f1_score(y_true, y_pred, average="weighted", zero_division=0)), 4),
+        "confusion_matrix": cm,
+        "report": report,
+    }
+
+
+def evaluate_multi_horizon(
+    df_preds: pd.DataFrame,
+    model_cols: List[str],
+    true_col: str = "y_true_pm25",
+    horizon_col: str = "horizon_h",
+    pm25_standard: str = "2012",
+    output_dir: str = "bao_cao/figures",
+) -> pd.DataFrame:
+    """
+    Đánh giá đa mốc thời gian (1h -> 168h) từ bảng kết quả của TV3.
+    Tự động lưu bảng CSV kết quả và các hình biểu đồ vào bao_cao/figures/.
+    """
+    os.makedirs(output_dir, exist_ok=True)
+    rows = []
+
+    available = sorted(df_preds[horizon_col].unique())
+    horizons = [h for h in KEY_HORIZONS if h in available] or available
+
+    for model_col in model_cols:
+        for h in horizons:
+            sub = df_preds[df_preds[horizon_col] == h]
+            res = evaluate_classification(sub[true_col], sub[model_col], pm25_standard)
+            rows.append(
+                {
+                    "model": model_col,
+                    "horizon_h": h,
+                    "n_samples": res["n_samples"],
+                    "accuracy": res["accuracy"],
+                    "macro_f1": res["macro_f1"],
+                    "weighted_f1": res["weighted_f1"],
+                    "recall_xau": round(res["report"]["Xấu"]["recall"], 4),
+                    "recall_rat_xau": round(res["report"]["Rất xấu"]["recall"], 4),
+                }
+            )
+            if h in [1, 24, 72, 168]:
+                _plot_cm(
+                    res["confusion_matrix"],
+                    title=f"Ma trận nhầm lẫn - {model_col} (+{h}h)",
+                    save_path=os.path.join(output_dir, f"cm_{model_col}_{h}h.png"),
+                )
+
+    df_summary = pd.DataFrame(rows)
+    df_summary.to_csv(os.path.join(output_dir, "tv4_metrics_by_horizon.csv"), index=False)
+    _plot_horizon_curves(df_summary, os.path.join(output_dir, "tv4_horizon_curves.png"))
+    return df_summary
+
+
+def _plot_cm(cm: np.ndarray, title: str, save_path: str) -> None:
+    plt.figure(figsize=(7, 5.5))
+    sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", xticklabels=LEVEL_NAMES, yticklabels=LEVEL_NAMES)
+    plt.xlabel("Nhãn dự đoán")
+    plt.ylabel("Nhãn thực tế")
+    plt.title(title)
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close()
+
+
+def _plot_horizon_curves(df_summary: pd.DataFrame, save_path: str) -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+    for model_name, grp in df_summary.groupby("model"):
+        axes[0].plot(grp["horizon_h"], grp["accuracy"], marker="o", label=model_name)
+        axes[1].plot(grp["horizon_h"], grp["macro_f1"], marker="s", label=model_name)
+    for ax, metric in zip(axes, ["Accuracy", "Macro-F1"]):
+        ax.set_title(f"{metric} phân loại theo chân trời dự báo (1h - 7 ngày)")
+        ax.set_xlabel("Chân trời dự báo (giờ)")
+        ax.set_ylabel(metric)
+        ax.set_ylim(0, 1.05)
+        ax.grid(True, linestyle="--", alpha=0.5)
+        ax.legend()
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close()
+
+
+# ==============================================================================
+# 6. CHẠY ĐỐI CHIẾU NGAY TRÊN DỮ LIỆU THẬT data/airquality_hanoi.csv
+# ==============================================================================
+def verify_on_hanoi_data(csv_path: str = "data/airquality_hanoi.csv") -> None:
+    """
+    Kiểm tra thực tế trên 42.961 giờ dữ liệu của TV1:
+    1. So sánh bảng EPA 2012 vs 2024 với cột 'aqi' có sẵn của Weatherbit.
+    2. Xem chất ô nhiễm nào thường quyết định AQI tổng hợp tại Hà Nội.
+    3. Thống kê phân bố 5 mức ô nhiễm để đưa vào báo cáo TV4.
+    """
+    df = pd.read_csv(csv_path).sort_values("ts").reset_index(drop=True)
+    valid = df.dropna(subset=["pm25", "aqi"]).copy()
+
+    print(f"Đã đọc {len(df):,} dòng từ {csv_path} ({len(valid):,} dòng hợp lệ có pm25 & aqi).")
+
+    for std in ["2012", "2024"]:
+        aqi_pm25 = valid["pm25"].apply(lambda x: pm25_to_aqi(x, pm25_standard=std))
+        mae_vs_wb = (aqi_pm25 - valid["aqi"]).abs().mean()
+        exact_match = (aqi_pm25 == valid["aqi"]).mean() * 100
+        print(f"\n--- Chuẩn EPA {std} (tính từ PM2.5 theo giờ) ---")
+        print(f"So với cột 'aqi' của Weatherbit: MAE = {mae_vs_wb:.2f} điểm | Khớp chính xác = {exact_match:.2f}%")
+
+        labels = aqi_pm25.apply(lambda x: classify_aqi(x)["label"])
+        counts = labels.value_counts().reindex(LEVEL_NAMES, fill_value=0)
+        pct = (counts / counts.sum() * 100).round(2)
+        print(pd.DataFrame({"So_gio": counts, "Ty_le_%": pct}))
+
+    # Đối chiếu thêm NowCast 12h với cột aqi của Weatherbit (chuẩn 2012)
+    valid["pm25_nowcast"] = compute_nowcast_series(valid["pm25"])
+    nc_valid = valid.dropna(subset=["pm25_nowcast"])
+    aqi_nc = nc_valid["pm25_nowcast"].apply(lambda x: pm25_to_aqi(x, pm25_standard="2012"))
+    print(
+        f"\n--- So sánh PM2.5 NowCast 12h (EPA 2012) với 'aqi' Weatherbit ---\n"
+        f"MAE = {(aqi_nc - nc_valid['aqi']).abs().mean():.2f} điểm"
+    )
+
+    # Kiểm tra chất ô nhiễm chi phối trên toàn bảng (tính AQI tổng hợp 6 chất)
+    sample_comp = df.dropna(subset=["pm25", "pm10", "o3", "no2", "so2", "co"])
+    dom_list = [
+        calculate_composite_aqi(
+            pm25=r.pm25, pm10=r.pm10, o3=r.o3, no2=r.no2, so2=r.so2, co=r.co, pm25_standard="2012"
+        )["dominant_pollutant"]
+        for r in sample_comp.itertuples(index=False)
+    ]
+    print("\n--- Tỷ lệ chất gây ô nhiễm chính (AQI tổng hợp 6 chất, EPA 2012) ---")
+    dom_series = pd.Series(dom_list).value_counts()
+    dom_pct = (dom_series / len(dom_list) * 100).round(2)
+    print(pd.DataFrame({"So_gio": dom_series, "Ty_le_%": dom_pct}))
+
+
+if __name__ == "__main__":
+    if os.path.exists("data/airquality_hanoi.csv"):
+        verify_on_hanoi_data("data/airquality_hanoi.csv")
+    else:
+        print("Hãy chạy lệnh từ thư mục gốc của repo (nơi chứa thư mục data/).")
