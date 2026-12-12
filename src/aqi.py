@@ -470,18 +470,111 @@ def _plot_horizon_curves(df_summary: pd.DataFrame, save_path: str) -> None:
 
 
 # ==============================================================================
-# 6. CHẠY ĐỐI CHIẾU NGAY TRÊN DỮ LIỆU THẬT data/airquality_hanoi.csv
+# 6. VẼ BIỂU ĐỒ LỊCH SỬ & GIAO DIỆN DÒNG LỆNH (CHẠY NGAY + CHỜ FILE TV3)
 # ==============================================================================
+def plot_historical_charts(
+    csv_path: str = "data/airquality_hanoi.csv",
+    output_dir: str = "bao_cao/figures",
+    pm25_standard: str = "2012",
+) -> None:
+    """Vẽ 2 biểu đồ dữ liệu lịch sử Hà Nội (2022-2026) để chèn vào Mục 5.2 báo cáo."""
+    os.makedirs(output_dir, exist_ok=True)
+    df = pd.read_csv(csv_path).sort_values("ts").reset_index(drop=True)
+    valid = df.dropna(subset=["pm25"]).copy()
+
+    # --- Biểu đồ 1: Phân bố 5 mức AQI (từ PM2.5) ---
+    aqi_vals = valid["pm25"].apply(lambda x: pm25_to_aqi(x, pm25_standard=pm25_standard))
+    labels = aqi_vals.apply(lambda x: classify_aqi(x)["label"])
+    counts = labels.value_counts().reindex(LEVEL_NAMES, fill_value=0)
+    percents = counts / counts.sum() * 100
+    colors = [item["color"] for item in AQI_5_LEVELS]
+
+    plt.figure(figsize=(8.5, 5))
+    bars = plt.bar(LEVEL_NAMES, counts.values, color=colors, edgecolor="#333333", linewidth=0.8)
+    for bar, cnt, pct in zip(bars, counts.values, percents.values):
+        plt.text(
+            bar.get_x() + bar.get_width() / 2,
+            bar.get_height() + 300,
+            f"{cnt:,}\n({pct:.2f}%)",
+            ha="center",
+            va="bottom",
+            fontsize=9.5,
+            fontweight="bold",
+        )
+    plt.title(f"Phân bố 5 mức AQI từ PM2.5 tại Hà Nội (2022–2026, EPA {pm25_standard})")
+    plt.xlabel("Mức chất lượng không khí")
+    plt.ylabel("Số giờ quan sát")
+    plt.ylim(0, counts.max() * 1.18)
+    plt.grid(axis="y", linestyle="--", alpha=0.4)
+    plt.tight_layout()
+    path_1 = os.path.join(output_dir, "tv4_phan_bo_5_muc_lich_su.png")
+    plt.savefig(path_1, dpi=150)
+    plt.close()
+
+    # --- Biểu đồ 2: Tỷ lệ chất gây ô nhiễm chính (AQI tổng hợp 6 chất) ---
+    sample_comp = df.dropna(subset=["pm25", "pm10", "o3", "no2", "so2", "co"])
+    dom_list = [
+        calculate_composite_aqi(
+            pm25=r.pm25, pm10=r.pm10, o3=r.o3, no2=r.no2, so2=r.so2, co=r.co,
+            pm25_standard=pm25_standard,
+        )["dominant_pollutant"]
+        for r in sample_comp.itertuples(index=False)
+    ]
+    name_map = {
+        "pm25": "PM2.5",
+        "o3_ppb": "O₃",
+        "so2_ppb": "SO₂",
+        "pm10": "PM10",
+        "no2_ppb": "NO₂",
+        "co_ppm": "CO",
+    }
+    dom_counts = pd.Series(dom_list).map(name_map).value_counts()
+    dom_pct = dom_counts / dom_counts.sum() * 100
+
+    plt.figure(figsize=(8.5, 4.5))
+    y_pos = np.arange(len(dom_counts))
+    bars2 = plt.barh(y_pos, dom_pct.values, color="#2E86AB", edgecolor="#333333", linewidth=0.7)
+    plt.yticks(y_pos, dom_counts.index)
+    plt.gca().invert_yaxis()
+    for bar, cnt, pct in zip(bars2, dom_counts.values, dom_pct.values):
+        plt.text(
+            bar.get_width() + 0.8,
+            bar.get_y() + bar.get_height() / 2,
+            f"{pct:.2f}% ({cnt:,} giờ)",
+            va="center",
+            fontsize=9.5,
+        )
+    plt.title(f"Tỷ lệ chất gây ô nhiễm chi phối AQI tổng hợp (Hà Nội 2022–2026, EPA {pm25_standard})")
+    plt.xlabel("Tỷ lệ thời gian chi phối (%)")
+    plt.xlim(0, 112)
+    plt.grid(axis="x", linestyle="--", alpha=0.4)
+    plt.tight_layout()
+    path_2 = os.path.join(output_dir, "tv4_chat_o_nhiem_chinh.png")
+    plt.savefig(path_2, dpi=150)
+    plt.close()
+
+    print(f"Đã lưu biểu đồ:\n  - {path_1}\n  - {path_2}")
+
+
+def format_metrics_markdown(df_summary: pd.DataFrame) -> str:
+    """Chuyển bảng kết quả đa mốc sang bảng Markdown để dán thẳng vào Mục 5.3 báo cáo."""
+    lines = [
+        "| Chân trời | Mô hình | Số mẫu | Accuracy | Macro-F1 | Weighted-F1 | Recall (Xấu) | Recall (Rất xấu) |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for r in df_summary.itertuples(index=False):
+        h_label = f"+{r.horizon_h} giờ" if r.horizon_h < 24 else f"+{r.horizon_h} giờ ({r.horizon_h // 24} ngày)"
+        lines.append(
+            f"| {h_label} | {r.model} | {r.n_samples:,} | {r.accuracy:.4f} | "
+            f"{r.macro_f1:.4f} | {r.weighted_f1:.4f} | {r.recall_xau:.4f} | {r.recall_rat_xau:.4f} |"
+        )
+    return "\n".join(lines)
+
+
 def verify_on_hanoi_data(csv_path: str = "data/airquality_hanoi.csv") -> None:
-    """
-    Kiểm tra thực tế trên 42.961 giờ dữ liệu của TV1:
-    1. So sánh bảng EPA 2012 vs 2024 với cột 'aqi' có sẵn của Weatherbit.
-    2. Xem chất ô nhiễm nào thường quyết định AQI tổng hợp tại Hà Nội.
-    3. Thống kê phân bố 5 mức ô nhiễm để đưa vào báo cáo TV4.
-    """
+    """In thống kê đối chiếu chuẩn EPA 2012 vs 2024 và NowCast 12h trên dữ liệu TV1."""
     df = pd.read_csv(csv_path).sort_values("ts").reset_index(drop=True)
     valid = df.dropna(subset=["pm25", "aqi"]).copy()
-
     print(f"Đã đọc {len(df):,} dòng từ {csv_path} ({len(valid):,} dòng hợp lệ có pm25 & aqi).")
 
     for std in ["2012", "2024"]:
@@ -490,37 +583,41 @@ def verify_on_hanoi_data(csv_path: str = "data/airquality_hanoi.csv") -> None:
         exact_match = (aqi_pm25 == valid["aqi"]).mean() * 100
         print(f"\n--- Chuẩn EPA {std} (tính từ PM2.5 theo giờ) ---")
         print(f"So với cột 'aqi' của Weatherbit: MAE = {mae_vs_wb:.2f} điểm | Khớp chính xác = {exact_match:.2f}%")
-
         labels = aqi_pm25.apply(lambda x: classify_aqi(x)["label"])
         counts = labels.value_counts().reindex(LEVEL_NAMES, fill_value=0)
         pct = (counts / counts.sum() * 100).round(2)
         print(pd.DataFrame({"So_gio": counts, "Ty_le_%": pct}))
 
-    # Đối chiếu thêm NowCast 12h với cột aqi của Weatherbit (chuẩn 2012)
-    valid["pm25_nowcast"] = compute_nowcast_series(valid["pm25"])
-    nc_valid = valid.dropna(subset=["pm25_nowcast"])
-    aqi_nc = nc_valid["pm25_nowcast"].apply(lambda x: pm25_to_aqi(x, pm25_standard="2012"))
-    print(
-        f"\n--- So sánh PM2.5 NowCast 12h (EPA 2012) với 'aqi' Weatherbit ---\n"
-        f"MAE = {(aqi_nc - nc_valid['aqi']).abs().mean():.2f} điểm"
-    )
-
-    # Kiểm tra chất ô nhiễm chi phối trên toàn bảng (tính AQI tổng hợp 6 chất)
-    sample_comp = df.dropna(subset=["pm25", "pm10", "o3", "no2", "so2", "co"])
-    dom_list = [
-        calculate_composite_aqi(
-            pm25=r.pm25, pm10=r.pm10, o3=r.o3, no2=r.no2, so2=r.so2, co=r.co, pm25_standard="2012"
-        )["dominant_pollutant"]
-        for r in sample_comp.itertuples(index=False)
-    ]
-    print("\n--- Tỷ lệ chất gây ô nhiễm chính (AQI tổng hợp 6 chất, EPA 2012) ---")
-    dom_series = pd.Series(dom_list).value_counts()
-    dom_pct = (dom_series / len(dom_list) * 100).round(2)
-    print(pd.DataFrame({"So_gio": dom_series, "Ty_le_%": dom_pct}))
-
 
 if __name__ == "__main__":
-    if os.path.exists("data/airquality_hanoi.csv"):
-        verify_on_hanoi_data("data/airquality_hanoi.csv")
+    import argparse
+
+    parser = argparse.ArgumentParser(description="TV4 - Tính AQI, vẽ biểu đồ lịch sử và đánh giá dự báo TV3.")
+    parser.add_argument("--plot-history", action="store_true", help="Vẽ 2 biểu đồ lịch sử vào bao_cao/figures/")
+    parser.add_argument("--eval", type=str, default=None, help="Đường dẫn file CSV kết quả dự đoán từ TV3")
+    parser.add_argument("--models", nargs="+", default=["y_pred_lr", "y_pred_rf"], help="Tên các cột dự đoán của TV3")
+    parser.add_argument("--true-col", type=str, default="y_true_pm25", help="Tên cột PM2.5 thực tế")
+    parser.add_argument("--horizon-col", type=str, default="horizon_h", help="Tên cột chân trời dự báo (giờ)")
+    parser.add_argument("--standard", type=str, default="2012", choices=["2012", "2024"], help="Chuẩn breakpoint EPA")
+    parser.add_argument("--out-dir", type=str, default="bao_cao/figures", help="Thư mục lưu bảng và hình")
+    args = parser.parse_args()
+
+    if args.eval:
+        df_preds = pd.read_csv(args.eval)
+        df_res = evaluate_multi_horizon(
+            df_preds=df_preds,
+            model_cols=args.models,
+            true_col=args.true_col,
+            horizon_col=args.horizon_col,
+            pm25_standard=args.standard,
+            output_dir=args.out_dir,
+        )
+        print("\n=== BẢNG MARKDOWN SẴN ĐỂ DÁN VÀO MỤC 5.3 BÁO CÁO ===\n")
+        print(format_metrics_markdown(df_res))
     else:
-        print("Hãy chạy lệnh từ thư mục gốc của repo (nơi chứa thư mục data/).")
+        if os.path.exists("data/airquality_hanoi.csv"):
+            verify_on_hanoi_data("data/airquality_hanoi.csv")
+            if args.plot_history:
+                plot_historical_charts("data/airquality_hanoi.csv", output_dir=args.out_dir, pm25_standard=args.standard)
+        else:
+            print("Hãy chạy lệnh từ thư mục gốc của repo (nơi chứa thư mục data/).")
