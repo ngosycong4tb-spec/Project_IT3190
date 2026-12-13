@@ -6,6 +6,7 @@ pandas>=2.0
 python-dotenv>=1.0
 
 # TV2 - tien xu ly
+# (chi dung pandas, numpy da co o tren; test chay bang python tests/test_leakage.py hoac pytest)
 
 # TV3 - EDA va hoi quy
 
