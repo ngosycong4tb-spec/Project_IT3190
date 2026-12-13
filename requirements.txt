@@ -17,3 +17,4 @@ matplotlib>=3.7
 seaborn>=0.13
 
 # TV5 - pipeline va giao dien
+joblib>=1.2
