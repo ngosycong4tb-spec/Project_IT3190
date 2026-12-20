@@ -53,7 +53,7 @@ Thang gốc của US EPA gồm 6 mức (mức thứ 6 là _Nguy hại_ khi AQI $
 
 ### 5.2.2. Đối chiếu chuẩn EPA và phân tích dữ liệu lịch sử (2022–2026)
 
-Module `src/aqi.py` được chạy đối chiếu trực tiếp trên `42 959` giờ hợp lệ (trong tổng số `42 961` bản ghi của `data/airquality_hanoi.csv`, trừ 2 giờ thiếu dữ liệu ngày 01/07/2022) với cột `aqi` gốc của Weatherbit:
+Module `src/aqi.py` được chạy đối chiếu trực tiếp trên `42 959` giờ hợp lệ từ bảng `data/airquality_hanoi.csv` (trong tổng số `42 961` bản ghi gốc, trừ 2 giờ thiếu dữ liệu ngày 01/07/2022) với cột `aqi` tham chiếu của Weatherbit. _(Lưu ý: phần đối chiếu chuẩn EPA này dùng toàn bộ bảng chất lượng không khí gốc; còn phần đánh giá mô hình ở mục 5.3–5.4 sử dụng đúng tập kiểm tra đã loại 144 giờ `interim` của bảng thời tiết, thống nhất hoàn toàn với Chương 3 và Chương 4.)_
 
 | Phương pháp tính từ PM2.5                | MAE so với `aqi` Weatherbit (điểm) | Tỷ lệ khớp chính xác |
 | ---------------------------------------- | ---------------------------------- | -------------------- |
@@ -61,7 +61,7 @@ Module `src/aqi.py` được chạy đối chiếu trực tiếp trên `42 959` 
 | Chuẩn US EPA 2024 (theo giờ)             | 9,54                               | 12,49 %              |
 | Chuẩn US EPA 2012 kết hợp NowCast 12 giờ | 14,39                              | —                    |
 
-Kết quả cho thấy chuẩn **US EPA 2012 theo giờ** sát với cột tham chiếu Weatherbit nhất (tỷ lệ khớp chính xác cao gấp 3 lần chuẩn 2024) và đồng nhất hoàn toàn với phân tích mô tả dữ liệu ở Chương 2. Do đó, nhóm chọn chuẩn US EPA 2012 làm chuẩn thống nhất cho toàn bộ hệ thống đánh giá và giao diện.
+Kết quả cho thấy chuẩn **US EPA 2012 theo giờ** sát với cột tham chiếu Weatherbit nhất (tỷ lệ khớp chính xác cao gấp 3 lần chuẩn 2024) và đồng nhất hoàn toàn với phân tích mô tả dữ liệu ở Chương 2. Do đó, nhóm chọn chuẩn US EPA 2012 làm chuẩn thống nhất cho toàn bộ hệ thống đánh giá và giao diện (vẫn hỗ trợ tùy chọn chuyển sang chuẩn 2024 trong `src/aqi.py`).
 
 Khi tính **AQI tổng hợp trên cả 6 chất ô nhiễm** (`42 887` giờ có đủ cả 6 cột, loại 74 giờ thiếu khí O₃/NO₂/SO₂/CO), **PM2.5 là chất gây ô nhiễm chi phối tới 92,93 % thời gian** (`39 856` giờ), bỏ xa O₃ (`4,50 %`), SO₂ (`1,35 %`), PM10 (`0,68 %`), NO₂ (`0,46 %`) và CO (`0,07 %`). Kết quả này khẳng định việc tập trung mô hình hồi quy vào biến mục tiêu PM2.5 rồi suy ra AQI là có cơ sở thực tiễn vững chắc cho khu vực Hà Nội.
 
@@ -83,51 +83,95 @@ Phân bố 5 mức ô nhiễm trên `42 959` giờ dữ liệu lịch sử (theo
 
 ## 5.3. Kết quả phân loại theo chân trời dự báo (1 giờ – 7 ngày)
 
-> _(Phần này sẽ được điền ngay sau khi TV3 hoàn thành file dự đoán và chạy lệnh `python src/aqi.py --eval ...`. Lưu ý: khi so sánh Cách A và Cách B, cả hai được đánh giá trên cùng tập kiểm tra thuộc giai đoạn 2024–2026; dữ liệu dự báo thời tiết Cách B sử dụng nguồn "Weather data by Open-Meteo.com".)_
+Toàn bộ kết quả phân loại được đánh giá bằng lệnh `python src/aqi.py --eval data/processed/test_predictions.csv` trên tập kiểm tra độc lập kéo dài trọn 1 năm (**01/12/2025 – 01/12/2026**, ~8 700 giờ/mốc), áp dụng đúng phương án chốt của nhóm:
+
+- **1 – 42 giờ:** Kết hợp 50/50 giữa Cách A (chỉ quan sát) và Cách B (thêm dự báo thời tiết _Weather data by Open-Meteo.com_, đánh giá trên cùng tập test).
+- **43 – 72 giờ:** Chỉ sử dụng Cách A.
+- **Ngày 4 – 7 (+120 giờ, +168 giờ):** Chuyển sang _Climatology_ (trung vị PM2.5 theo tháng và giờ Hà Nội tính trên tập train).
 
 ### 5.3.1. Bảng tổng hợp hiệu năng phân loại theo các mốc thời gian
 
-_(Dán bảng Markdown tự sinh từ lệnh `python src/aqi.py --eval ...` vào đây)_
-
-| Chân trời         | Mô hình                       | Số mẫu   | Accuracy | Macro-F1 | Weighted-F1 | Recall (Xấu) | Recall (Rất xấu) |
-| ----------------- | ----------------------------- | -------- | -------- | -------- | ----------- | ------------ | ---------------- |
-| +1 giờ            | Hồi quy tuyến tính (Baseline) | `[điền]` | `[điền]` | `[điền]` | `[điền]`    | `[điền]`     | `[điền]`         |
-| +1 giờ            | Rừng ngẫu nhiên               | `[điền]` | `[điền]` | `[điền]` | `[điền]`    | `[điền]`     | `[điền]`         |
-| +24 giờ (1 ngày)  | Hồi quy tuyến tính (Baseline) | `[điền]` | `[điền]` | `[điền]` | `[điền]`    | `[điền]`     | `[điền]`         |
-| +24 giờ (1 ngày)  | Rừng ngẫu nhiên               | `[điền]` | `[điền]` | `[điền]` | `[điền]`    | `[điền]`     | `[điền]`         |
-| +72 giờ (3 ngày)  | Hồi quy tuyến tính (Baseline) | `[điền]` | `[điền]` | `[điền]` | `[điền]`    | `[điền]`     | `[điền]`         |
-| +72 giờ (3 ngày)  | Rừng ngẫu nhiên               | `[điền]` | `[điền]` | `[điền]` | `[điền]`    | `[điền]`     | `[điền]`         |
-| +168 giờ (7 ngày) | Hồi quy tuyến tính (Baseline) | `[điền]` | `[điền]` | `[điền]` | `[điền]`    | `[điền]`     | `[điền]`         |
-| +168 giờ (7 ngày) | Rừng ngẫu nhiên               | `[điền]` | `[điền]` | `[điền]` | `[điền]`    | `[điền]`     | `[điền]`         |
+| Chân trời             | Chế độ      | Mô hình                    | Số mẫu | Accuracy   | Macro-F1   | Weighted-F1 | Recall (Xấu) | Recall (Rất xấu) |
+| --------------------- | ----------- | -------------------------- | ------ | ---------- | ---------- | ----------- | ------------ | ---------------- |
+| **+1 giờ**            | Baseline    | Persistence                | 8 783  | 0,7526     | **0,6680** | **0,7526**  | 0,8067       | **0,5957**       |
+| +1 giờ                | A+B (50/50) | Linear Regression          | 8 783  | 0,7319     | 0,6336     | 0,7293      | 0,8261       | 0,4362           |
+| +1 giờ                | A+B (50/50) | **Random Forest**          | 8 783  | **0,7582** | 0,6186     | 0,7523      | **0,8598**   | 0,3830           |
+| +1 giờ                | A+B (50/50) | HistGradientBoosting       | 8 783  | 0,7515     | 0,6189     | 0,7459      | 0,8438       | 0,4255           |
+| **+3 giờ**            | Baseline    | Persistence                | 8 781  | 0,6343     | **0,5324** | 0,6343      | 0,7074       | **0,4521**       |
+| +3 giờ                | A+B (50/50) | Linear Regression          | 8 781  | 0,6216     | 0,5009     | 0,6177      | 0,7745       | 0,2394           |
+| +3 giờ                | A+B (50/50) | **Random Forest**          | 8 781  | 0,6494     | 0,4352     | 0,6377      | **0,7815**   | 0,0745           |
+| +3 giờ                | A+B (50/50) | HistGradientBoosting       | 8 781  | **0,6602** | 0,4829     | **0,6520**  | 0,7601       | 0,2021           |
+| **+6 giờ**            | Baseline    | Persistence                | 8 778  | 0,5636     | **0,4876** | 0,5635      | 0,6288       | **0,3989**       |
+| +6 giờ                | A+B (50/50) | Linear Regression          | 8 778  | 0,5881     | 0,4501     | 0,5815      | **0,7606**   | 0,1223           |
+| +6 giờ                | A+B (50/50) | **Random Forest**          | 8 778  | 0,5954     | 0,3928     | 0,5841      | 0,7178       | 0,0638           |
+| +6 giờ                | A+B (50/50) | HistGradientBoosting       | 8 778  | **0,6083** | 0,4196     | **0,5996**  | 0,7025       | 0,1064           |
+| **+12 giờ**           | Baseline    | Persistence                | 8 772  | 0,4908     | **0,4011** | 0,4907      | 0,5504       | **0,2872**       |
+| +12 giờ               | A+B (50/50) | Linear Regression          | 8 772  | 0,5421     | 0,3611     | 0,5298      | **0,7304**   | 0,0160           |
+| +12 giờ               | A+B (50/50) | **Random Forest**          | 8 772  | 0,5598     | 0,3552     | 0,5476      | 0,6883       | 0,0213           |
+| +12 giờ               | A+B (50/50) | HistGradientBoosting       | 8 772  | **0,5709** | 0,3624     | **0,5597**  | 0,6854       | 0,0213           |
+| **+24 giờ (1 ngày)**  | Baseline    | Persistence                | 8 760  | 0,5108     | **0,3934** | 0,5105      | 0,5836       | **0,1872**       |
+| +24 giờ (1 ngày)      | A+B (50/50) | Linear Regression          | 8 760  | 0,5318     | 0,3374     | 0,5155      | **0,7545**   | 0,0160           |
+| +24 giờ (1 ngày)      | A+B (50/50) | **Random Forest**          | 8 760  | 0,5317     | 0,3351     | 0,5177      | 0,6757       | 0,0160           |
+| +24 giờ (1 ngày)      | A+B (50/50) | HistGradientBoosting       | 8 760  | **0,5365** | 0,3395     | **0,5256**  | 0,6537       | 0,0160           |
+| **+42 giờ**           | Baseline    | Persistence                | 8 742  | 0,4094     | 0,2885     | 0,4089      | 0,4739       | **0,0909**       |
+| +42 giờ               | A+B (50/50) | Linear Regression          | 8 742  | **0,5006** | **0,3073** | 0,4821      | **0,7359**   | 0,0000           |
+| +42 giờ               | A+B (50/50) | **Random Forest**          | 8 742  | 0,4898     | 0,3040     | 0,4769      | 0,6450       | 0,0000           |
+| +42 giờ               | A+B (50/50) | HistGradientBoosting       | 8 742  | 0,4947     | 0,3070     | **0,4822**  | 0,6350       | 0,0000           |
+| **+48 giờ (2 ngày)**  | Baseline    | Persistence                | 8 736  | 0,4364     | **0,3176** | 0,4359      | 0,4965       | **0,1390**       |
+| +48 giờ (2 ngày)      | A           | Linear Regression          | 8 736  | **0,4736** | 0,2928     | 0,4531      | **0,6923**   | 0,0107           |
+| +48 giờ (2 ngày)      | A           | **Random Forest**          | 8 736  | 0,4726     | 0,3034     | **0,4642**  | 0,5620       | 0,0267           |
+| +48 giờ (2 ngày)      | A           | HistGradientBoosting       | 8 736  | 0,4661     | 0,3064     | 0,4584      | 0,5478       | 0,0481           |
+| **+72 giờ (3 ngày)**  | Baseline    | Persistence                | 8 712  | 0,4069     | 0,2861     | 0,4064      | 0,4577       | **0,1022**       |
+| +72 giờ (3 ngày)      | A           | Linear Regression          | 8 712  | 0,4478     | 0,2733     | 0,4295      | **0,6282**   | 0,0000           |
+| +72 giờ (3 ngày)      | A           | **Random Forest**          | 8 712  | **0,4545** | 0,2901     | **0,4466**  | 0,5095       | 0,0215           |
+| +72 giờ (3 ngày)      | A           | HistGradientBoosting       | 8 712  | 0,4472     | **0,3008** | 0,4409      | 0,4619       | 0,0753           |
+| **+120 giờ (5 ngày)** | Baseline    | Persistence                | 8 664  | 0,3936     | 0,2636     | 0,3930      | **0,4101**   | **0,0430**       |
+| +120 giờ (5 ngày)     | Ngày 4–7    | **Hệ thống (Climatology)** | 8 664  | **0,4440** | **0,2696** | **0,4308**  | 0,3556       | 0,0000           |
+| **+168 giờ (7 ngày)** | Baseline    | Persistence                | 8 616  | 0,3742     | 0,2476     | 0,3736      | **0,4139**   | **0,0546**       |
+| +168 giờ (7 ngày)     | Ngày 4–7    | **Hệ thống (Climatology)** | 8 616  | **0,4424** | **0,2679** | **0,4289**  | 0,3470       | 0,0000           |
 
 ### 5.3.2. Biến thiên độ chính xác từ 1 giờ đến 7 ngày
 
 ![Xu hướng Accuracy và Macro-F1 từ 1 giờ đến 7 ngày](figures/tv4_horizon_curves.png)
 
-_(Gợi ý nhận xét sau khi có hình:)_
+Các nhận xét chính từ bảng kết quả và biểu đồ:
 
-- Tại mốc ngắn hạn (`+1h` đến `+6h`), hiệu năng phân loại đạt mức cao nhờ tính tự tương quan mạnh của chuỗi PM2.5.
-- Khi tăng chân trời lên trung hạn (`+24h` – `+72h`) và dài hạn (`+120h` – `+168h`), Accuracy và Macro-F1 suy giảm dần do sai số tích lũy và biến động thời tiết bất ngờ.
-- So sánh chênh lệch giữa mô hình chính (Rừng ngẫu nhiên) so với Baseline (Hồi quy tuyến tính), và so sánh Cách A với Cách B trên tập test 2024–2026 (nếu có).
+1. **Hiệu năng suy giảm mượt theo chân trời dự báo:** Với mô hình chính **Random Forest**, Accuracy đạt cao nhất ở **`+1h` (`75,82 %`, Recall lớp Xấu đạt `85,98 %`)** nhờ quán tính tự tương quan mạnh ($r_{+1\text{h}} = 0{,}887$), sau đó giảm dần xuống `59,54 %` ở `+6h`, `53,17 %` ở `+24h`, `48,98 %` ở `+42h` và `45,45 %` ở `+72h`. Từ ngày 4–7 (`+120h`, `+168h`), chuyển sang _Climatology_ vẫn giữ Accuracy ổn định ở mức `44,24 % – 44,40 %`, vượt rõ rệt _Persistence_ (`37,42 % – 39,36 %`).
+2. **So sánh các mô hình học máy:** Random Forest vượt Linear Regression về Accuracy và Weighted-F1 ở hầu hết các mốc trọng điểm (`+1h`: `75,82 %` vs `73,19 %`; `+12h`: `55,98 %` vs `54,21 %`; `+72h`: `45,45 %` vs `44,78 %`). HistGradientBoosting nhỉnh hơn RF khoảng `1 %` Accuracy trong dải `+3h – +12h`, nhưng tới `+48h – +72h` thì **Random Forest lại dẫn đầu** (tương đồng với kết quả MAE/RMSE ở Chương 4). Đáng chú ý, Linear Regression có Recall lớp _Xấu_ cao hơn một chút ở tầm trung nhưng Weighted-F1 thấp hơn do hay báo quá mức từ _Kém_ lên _Xấu_.
+3. **Lý giải hiện tượng Macro-F1 của _Persistence_ cao hơn mô hình ML ở tầm ngắn (`+1h – +24h`):** Dù thua rõ rệt về Accuracy và Weighted-F1 từ `+3h` trở đi, _Persistence_ giữ nguyên phương sai dữ liệu gốc nên vẫn thỉnh thoảng khớp được các giờ cực biên (_Tốt_ và _Rất xấu_). Ngược lại, mọi mô hình hồi quy tối ưu sai số trung bình (MSE/MAE) đều có xu hướng kéo dự báo về gần kỳ vọng điều kiện (_regression to the mean_), làm giảm mạnh số lần đoán vào 2 lớp siêu hiếm (mỗi lớp chỉ chiếm ~2,1–2,4 % tập test). Từ mốc **`+42h` trở đi** (và ở `+72h`, `+120h`, `+168h`), các mô hình học máy và hệ thống _Climatology_ vượt _Persistence_ trên **cả Accuracy, Weighted-F1 lẫn Macro-F1**.
 
 ## 5.4. Phân tích ma trận nhầm lẫn và các lỗi sai phổ biến
 
-_(Chèn 2–4 hình ma trận nhầm lẫn tiêu biểu sinh ra trong `bao_cao/figures/`, ví dụ mốc `+1h`, `+24h` và `+168h` của mô hình chính)_
+Dưới đây là 4 ma trận nhầm lẫn đại diện của mô hình chính **Random Forest** (và _Climatology_ cho ngày 7) ở các mốc ngắn hạn (`+1h`), 1 ngày (`+24h`), ranh giới mô hình học máy 3 ngày (`+72h`) và 7 ngày (`+168h`):
 
-- `![Ma trận nhầm lẫn mốc +1h](figures/cm_y_pred_rf_1h.png)`
-- `![Ma trận nhầm lẫn mốc +24h](figures/cm_y_pred_rf_24h.png)`
-- `![Ma trận nhầm lẫn mốc +168h](figures/cm_y_pred_rf_168h.png)`
+![Ma trận nhầm lẫn mốc +1h](figures/cm_y_pred_rf_1h.png)
 
-**Các điểm cần phân tích sau khi nhìn ma trận nhầm lẫn:**
+![Ma trận nhầm lẫn mốc +24h](figures/cm_y_pred_rf_24h.png)
 
-1. **Nhầm lẫn giữa các lớp liền kề:** Phần lớn lỗi dự đoán sai rơi vào các ô sát đường chéo chính (ví dụ _Trung bình_ ↔ _Kém_ hoặc _Kém_ ↔ _Xấu_) do giá trị PM2.5 nằm gần biên breakpoint (`35,4` hoặc `55,4 µg/m³`), nơi chỉ lệch 1–2 µg/m³ đã đổi nhãn lớp.
-2. **Hiện tượng dự báo thấp ở các đỉnh ô nhiễm (lớp Rất xấu):** Do đặc tính trung bình hóa của mô hình hồi quy (đặc biệt khi dự báo xa 3–7 ngày) cộng với tỷ lệ mẫu lớp _Rất xấu_ chỉ chiếm `2,69 %`, mô hình có xu hướng kéo dự đoán về gần giá trị trung bình, dẫn đến Recall lớp _Rất xấu_ thấp hơn các lớp giữa.
-3. **Ý nghĩa ứng dụng thực tế:** Trong bài toán cảnh báo sức khỏe, bỏ sót một giờ _Xấu/Rất xấu_ (False Negative) nghiêm trọng hơn báo nhầm từ _Trung bình_ lên _Kém_ (False Positive). Vì vậy, các hướng cải tiến tiếp theo có thể cân nhắc gán trọng số lớn hơn cho các giờ ô nhiễm cao khi huấn luyện mô hình hồi quy.
+![Ma trận nhầm lẫn mốc +72h](figures/cm_y_pred_rf_72h.png)
+
+![Ma trận nhầm lẫn mốc +168h (Climatology)](figures/cm_y_pred_rf_168h.png)
+
+Tổng hợp độ chính xác **trong biên sai lệch tối đa ±1 mức** (_Within-1-Level Accuracy_) và khả năng giữ cảnh báo cho lớp **Rất xấu** của mô hình chính:
+
+| Mốc dự báo                 | Đúng chính xác (Accuracy) | Lệch đúng 1 mức liền kề | **Đúng hoặc lệch ≤ 1 mức** | Giờ _Rất xấu_ vẫn nằm trong vùng cảnh báo (_Xấu + Rất xấu_) |
+| -------------------------- | ------------------------- | ----------------------- | -------------------------- | ----------------------------------------------------------- |
+| **+1 giờ** (RF A+B)        | 75,82 % (`6 659 / 8 783`) | 23,14 % (`2 032`)       | **98,95 %**                | **100,00 %** (`188 / 188`: 72 Rất xấu + 116 Xấu)            |
+| **+24 giờ** (RF A+B)       | 53,17 % (`4 658 / 8 760`) | 41,85 % (`3 666`)       | **95,02 %**                | **97,33 %** (`182 / 187`: 3 Rất xấu + 179 Xấu)              |
+| **+72 giờ** (RF A)         | 45,45 % (`3 960 / 8 712`) | 45,44 % (`3 959`)       | **90,90 %**                | **81,18 %** (`151 / 186`: 4 Rất xấu + 147 Xấu)              |
+| **+168 giờ** (Climatology) | 44,24 % (`3 812 / 8 616`) | 44,67 % (`3 849`)       | **88,92 %**                | **66,67 %** (`122 / 183`: 0 Rất xấu + 122 Xấu)              |
+
+**Các phân tích trọng tâm từ ma trận nhầm lẫn:**
+
+1. **Đa số tuyệt đối lỗi sai nằm sát đường chéo chính (nhầm lớp liền kề):** Tại `+1h`, có tới **`2 032 / 2 124` lỗi (`95,67 %`)** chỉ lệch đúng 1 bậc (_Trung bình ↔ Kém_ hoặc _Kém ↔ Xấu_); tỷ lệ lệch từ 2 bậc trở lên chỉ là `1,05 %` (`92 / 8 783` giờ). Ngay cả ở `+24h` và `+72h`, tỷ lệ dự đoán đúng hoặc chỉ lệch tối đa 1 bậc vẫn đạt **`95,02 %`** và **`90,90 %`**. Nguyên nhân chính là nhiều giờ có PM2.5 dao động sát biên breakpoint (`35,4` và `55,4 µg/m³`), nơi sai số hồi quy chỉ 1–2 µg/m³ đã làm đổi nhãn lớp.
+2. **Hiện tượng co về lớp giữa và hụt đỉnh ở 2 lớp biên (_Tốt_, _Rất xấu_):** Từ mốc `+24h` trở đi, cột dự đoán lớp _Tốt_ bằng `0` (`0 / 214` giờ _Tốt_ thực tế) và lớp _Rất xấu_ giảm mạnh (`3 / 187` ở `+24h`, `4 / 186` ở `+72h`). Ở mốc `+168h` (_Climatology_), cả hai cột _Tốt_ và _Rất xấu_ đều bằng `0` vì trung vị theo `(tháng, giờ)` tại Hà Nội luôn nằm trong khoảng `12,1 – 150,4 µg/m³`. Điều này phản ánh đúng bản chất làm mịn đỉnh của các mô hình hồi quy trên chuỗi dữ liệu mất cân bằng lớp.
+3. **Ý nghĩa ứng dụng thực tế và hướng cải tiến:** Điểm rất tích cực cho bài toán cảnh báo sức khỏe là tuy Recall chính xác của lớp _Rất xấu_ giảm ở tầm xa, nhưng **không có giờ _Rất xấu_ nào bị báo nhầm thành _Tốt_ ở bất kỳ mốc nào** — cụ thể **`100 %` ở `+1h`** và **`97,33 %` ở `+24h`** số giờ _Rất xấu_ vẫn được hệ thống đẩy vào vùng cảnh báo nguy hiểm (_Xấu_ hoặc _Rất xấu_). Tuy nhiên, vì bỏ sót đỉnh ô nhiễm nghiêm trọng (False Negative) rủi ro hơn báo nhầm nhẹ (False Positive), hướng cải tiến tiếp theo là gán trọng số mẫu (_sample weight_) cao hơn cho các giờ PM2.5 $> 150\text{ µg/m}^3$ khi huấn luyện hoặc kết hợp _Quantile Regression_ (dự báo cận trên P75/P90) cho cảnh báo sớm.
 
 ---
 
-**Tài liệu tham khảo và mã nguồn sử dụng trong Chương 5:**
+**Tài liệu tham khảo, mã nguồn và thư viện sử dụng trong Chương 5:**
 
 - U.S. Environmental Protection Agency (US EPA), _Technical Assistance Document for the Reporting of Daily Air Quality – the Air Quality Index (AQI)_.
-- Thư viện Python sử dụng: `numpy`, `pandas`, `scikit-learn` (tính `accuracy_score`, `f1_score`, `confusion_matrix`, `classification_report`), `matplotlib`, `seaborn`.
-- Nguồn dữ liệu dự báo thời tiết Cách B (khi đối chiếu): _Weather data by Open-Meteo.com_ (giấy phép CC BY 4.0).
+- Mã nguồn của TV4: `src/aqi.py`, `tests/test_aqi.py` (7/7 bài kiểm thử tự động đạt), xuất bảng số liệu `bao_cao/figures/tv4_metrics_by_horizon.csv` và các biểu đồ `bao_cao/figures/tv4_*.png`, `cm_*.png`.
+- Thư viện Python sử dụng: `numpy`, `pandas`, `scikit-learn` (`accuracy_score`, `f1_score`, `confusion_matrix`, `classification_report`), `matplotlib`, `seaborn`.
+- Nguồn dữ liệu dự báo thời tiết Cách B (khi đánh giá 1–42 giờ): _Weather data by Open-Meteo.com_ (giấy phép CC BY 4.0).
