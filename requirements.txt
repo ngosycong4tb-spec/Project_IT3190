@@ -9,6 +9,8 @@ python-dotenv>=1.0
 # (chi dung pandas, numpy da co o tren; test chay bang python tests/test_leakage.py hoac pytest)
 
 # TV3 - EDA va hoi quy
+statsmodels>=0.14
+joblib>=1.3
 
 # TV4 - AQI va phan loai
 numpy>=1.24
