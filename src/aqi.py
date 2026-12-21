@@ -232,6 +232,15 @@ def _get_breakpoints(pollutant: str, pm25_standard: str = "2012") -> List[tuple]
 # ==============================================================================
 # 3. TÍNH AQI TỪNG CHẤT, AQI TỔNG HỢP & NOWCAST 12H
 # ==============================================================================
+O3_1H_BREAKPOINTS = [
+    (125, 164, 101, 150),
+    (165, 204, 151, 200),
+    (205, 404, 201, 300),
+    (405, 504, 301, 400),
+    (505, 604, 401, 500),
+]
+
+
 def calculate_sub_aqi(
     concentration: Optional[float],
     pollutant: str,
@@ -240,6 +249,7 @@ def calculate_sub_aqi(
     """
     Tính chỉ số AQI phụ của 1 chất ô nhiễm.
     - Chặn giá trị âm về 0 (phòng trường hợp Hồi quy tuyến tính dự đoán âm).
+    - Với O3 > 200 ppb, chuyển sang bảng O3 1 giờ theo quy định US EPA.
     - Chặn giá trị vượt ngưỡng cao nhất của bảng EPA về 500.
     """
     if concentration is None or pd.isna(concentration):
@@ -248,6 +258,8 @@ def calculate_sub_aqi(
     c = max(0.0, float(concentration))
     c_trunc = truncate_value(c, TRUNCATE_DECIMALS[pollutant])
     breakpoints = _get_breakpoints(pollutant, pm25_standard=pm25_standard)
+    if pollutant == "o3_ppb" and c_trunc > 200:
+        breakpoints = O3_1H_BREAKPOINTS
 
     for bp_lo, bp_hi, i_lo, i_hi in breakpoints:
         if bp_lo <= c_trunc <= bp_hi:
@@ -626,7 +638,7 @@ def plot_historical_charts(
         )
     plt.title(f"Tỷ lệ chất gây ô nhiễm chi phối AQI tổng hợp (Hà Nội 2022–2026, EPA {pm25_standard})")
     plt.xlabel("Tỷ lệ thời gian chi phối (%)")
-    plt.xlim(0, 112)
+    plt.xlim(0, 132)
     plt.grid(axis="x", linestyle="--", alpha=0.4)
     plt.tight_layout()
     path_2 = os.path.join(output_dir, "tv4_chat_o_nhiem_chinh.png")
@@ -683,6 +695,15 @@ def verify_on_hanoi_data(csv_path: str = "data/airquality_hanoi.csv") -> None:
         counts = labels.value_counts().reindex(LEVEL_NAMES, fill_value=0)
         pct = (counts / counts.sum() * 100).round(2)
         print(pd.DataFrame({"So_gio": counts, "Ty_le_%": pct}))
+
+    # Đối chiếu EPA 2012 kết hợp NowCast 12 giờ (tái lập dòng 3 Bảng 6.3)
+    nc_pm25 = compute_nowcast_series(df["pm25"])
+    nc_aqi = nc_pm25.apply(lambda x: pm25_to_aqi(x, pm25_standard="2012"))
+    mask_nc = df["aqi"].notna() & nc_aqi.notna()
+    mae_nc = (nc_aqi[mask_nc] - df.loc[mask_nc, "aqi"]).abs().mean()
+    exact_nc = (nc_aqi[mask_nc] == df.loc[mask_nc, "aqi"]).mean() * 100
+    print(f"\n--- Chuẩn EPA 2012 + NowCast 12 giờ ({int(mask_nc.sum()):,} giờ hợp lệ) ---")
+    print(f"So với cột 'aqi' của Weatherbit: MAE = {mae_nc:.2f} điểm | Khớp chính xác = {exact_nc:.2f}%")
 
 
 if __name__ == "__main__":
