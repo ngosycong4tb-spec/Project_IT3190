@@ -1,129 +1,108 @@
 ================================================================================
- DO AN IT3190 - HOC MAY VA KHAI PHA DU LIEU - NHOM 19
- De tai: Du bao PM2.5 theo gio tai Ha Noi, tinh AQI va phan loai muc o nhiem
-         (tot, trung binh, kem, xau, rat xau)
+  ĐỒ ÁN MÔN HỌC MÁY VÀ KHAI PHÁ DỮ LIỆU (IT3190) — NHÓM 19
+  Trường Công nghệ Thông tin và Truyền thông — Đại học Bách khoa Hà Nội
+  Đề tài: Dự báo nồng độ PM2.5 theo giờ tại Hà Nội, tính chỉ số AQI và
+          phân loại 5 mức ô nhiễm (Tốt, Trung bình, Kém, Xấu, Rất xấu)
 ================================================================================
 
-1. CAU TRUC THU MUC
+1. GIỚI THIỆU ĐỀ TÀI
 --------------------------------------------------------------------------------
-Nhom 19/
- |-- .env                  API key that (KHONG nop, KHONG dua len git)
- |-- .env.example          Mau file .env
- |-- requirements.txt      Thu vien Python can cai
- |-- readme.txt            File nay
- |-- src/
- |    |-- collect_data.py  [TV1] Tai du lieu tu Weatherbit API, luu CSV theo thang
- |    |-- check_data.py    [TV1] Gop file, kiem tra mui gio / gio thieu / NaN
- |    |-- collect_forecast.py [TV1] CACH B: tai du bao thoi tieu trong qua khu (Open-Meteo)
- |    |-- check_forecast.py   [TV1] CACH B: gop, kiem tra, doi chieu voi quan sat
- |    |-- ...              [TV2-TV5] tien xu ly, mo hinh, AQI, giao dien (bo sung)
+Hệ thống dự báo nồng độ bụi mịn PM2.5 theo từng giờ trong 7 ngày tới (168 giờ)
+tại khu vực trung tâm Hà Nội (Hoàn Kiếm: lat=21.0285, lon=105.8542), sau đó quy
+đổi sang chỉ số AQI theo chuẩn US EPA (2012 & 2024), phân loại thành 5 mức cảnh
+báo sức khỏe và hiển thị trực quan qua giao diện web.
+
+Phương án dự báo 7 ngày (chiến lược Direct Multi-Horizon, chống rò rỉ dữ liệu):
+  - Từ +1 đến +42 giờ : Trung bình 50/50 giữa Cách A (53 đặc trưng quan sát)
+                        và Cách B (62 đặc trưng, thêm dự báo thời tiết
+                        Open-Meteo phát trước thời điểm dự báo ít nhất 6 giờ).
+  - Từ +43 đến +72 giờ: Chỉ dùng Cách A (tổng cộng 72 + 42 = 114 mô hình RF).
+  - Ngày 4–7 (73–168h): Trung vị lịch sử theo (tháng, giờ Hà Nội) (Climatology).
+
+Kết quả mô hình chính (Random Forest) trên tập kiểm tra 01/12/2025 – 01/12/2026:
+  - +1 giờ  : MAE =  8,86 ug/m3 | RMSE = 15,04 | R2 = 0,797 | Acc = 75,82%
+  - +24 giờ : MAE = 16,62 ug/m3 | RMSE = 24,52 | R2 = 0,458 | Acc = 53,17%
+  - +72 giờ : MAE = 19,95 ug/m3 | RMSE = 28,67 | R2 = 0,260 | Acc = 45,45%
+  - PM2.5 là chất ô nhiễm chi phối AQI trong 92,93% thời gian tại Hà Nội.
+
+Lưu ý bản chất dữ liệu: Số liệu chất lượng không khí từ Weatherbit là số liệu
+mô hình (tổng hợp từ CAMS/SILAM), không phải số đo trực tiếp từ trạm quan trắc.
+
+2. THÀNH VIÊN NHÓM 19
+--------------------------------------------------------------------------------
+  1. Bùi Quang Minh    (202416289) - Thu thập dữ liệu Weatherbit & Open-Meteo
+  2. Ngô Sỹ Công       (202416145) - Tiền xử lý, đặc trưng & kiểm thử rò rỉ
+  3. Ngô Đức Anh Thái  (202416348) - EDA & mô hình hồi quy dự báo PM2.5
+  4. Nguyễn Đức Quang  (202416327) - Quy đổi AQI chuẩn US EPA & phân loại 5 mức
+  5. Dương Đình Nguyên (202416306) - Tích hợp pipeline 7 ngày & giao diện web
+
+3. CẤU TRÚC THƯ MỤC
+--------------------------------------------------------------------------------
+Project_IT3190/
+ |-- README.md / readme.txt    Giới thiệu dự án và hướng dẫn chạy
+ |-- requirements.txt          Thư viện Python cần cài
+ |-- .env.example              Mẫu cấu hình API key (không nộp file .env thật)
  |-- data/
- |    |-- raw/airquality/  File CSV tho theo thang (dung nhu API tra ve)
- |    |-- raw/hourly/      File CSV tho theo thang (thoi tiet)
- |    |-- airquality_hanoi.csv   Bang chat luong khong khi theo gio (da gop, bo trung)
- |    |-- weather_hanoi.csv      Bang thoi tiet theo gio (da gop, bo trung)
- |    |-- download_log.csv       Nhat ky tai: ngay gio tai, khoang ngay, so ban ghi
- |    |-- data_summary.txt       Bao cao kiem tra du lieu
- |    |-- raw/forecast/          [Cach B] File CSV tho theo nam (Open-Meteo)
- |    |-- forecast_hanoi.csv     [Cach B] Du bao thoi tiet phat ra truoc 1 va 2 ngay
- |    |-- forecast_download_log.csv  [Cach B] Nhat ky tai
- |    |-- forecast_summary.txt   [Cach B] Bao cao kiem tra + doi chieu voi quan sat
- |-- bao_cao/
-      |-- TV1_gioi_thieu_va_mo_ta_du_lieu.md   Chuong 1 + 2 cua bao cao
+ |    |-- airquality_hanoi.csv Chất lượng không khí theo giờ (42 961 bản ghi)
+ |    |-- weather_hanoi.csv    Thời tiết quan sát theo giờ (42 960 bản ghi)
+ |    |-- forecast_hanoi.csv   Dự báo thời tiết quá khứ Open-Meteo (25 284 giờ)
+ |    |-- raw/                 Dữ liệu thô tải từ API theo tháng/năm
+ |    |-- processed/           Dữ liệu sạch tự sinh khi chạy preprocess.py
+ |-- notebooks/
+ |    |-- eda_pm25.ipynb       Phân tích dữ liệu khám phá (EDA, ACF/PACF)
+ |-- src/
+ |    |-- collect_data.py      Tải dữ liệu lịch sử từ Weatherbit API
+ |    |-- check_data.py        Gộp file, kiểm tra múi giờ / giờ thiếu / NaN
+ |    |-- collect_forecast.py  Tải dự báo thời tiết quá khứ từ Open-Meteo
+ |    |-- check_forecast.py    Gộp và đối chiếu sai số dự báo thời tiết
+ |    |-- preprocess.py        Làm sạch, tạo 53/62 đặc trưng, chia tập, kiểm tra rò rỉ
+ |    |-- train_regression.py  Huấn luyện, tinh chỉnh, đánh giá và xuất 114 mô hình
+ |    |-- aqi.py               Tính AQI (US EPA 2012/2024, NowCast) & phân loại 5 mức
+ |    |-- pipeline.py          Pipeline dự báo 168 giờ dùng chung cho CLI và Web
+ |    |-- app.py               Máy chủ web cục bộ (tự động train nếu thiếu models/)
+ |    |-- tv5_web/             Giao diện web (HTML, CSS, JavaScript)
+ |-- tests/
+ |    |-- test_leakage.py      9 ca kiểm thử chống rò rỉ dữ liệu
+ |    |-- test_aqi.py          7 ca kiểm thử AQI, NowCast và phân loại
+ |    |-- test_tv5_pipeline.py 6 ca kiểm thử pipeline tích hợp
+ |-- bao_cao/                  Nội dung báo cáo và các biểu đồ kết quả
+ |-- models/                   Thư mục chứa 114 mô hình .joblib (tự sinh khi chạy)
 
-2. CAI DAT
+4. CÀI ĐẶT VÀ CHẠY HỆ THỐNG
 --------------------------------------------------------------------------------
-Yeu cau Python >= 3.10.
-    pip install -r requirements.txt
+Yêu cầu Python >= 3.10. Mở terminal tại thư mục gốc chứa requirements.txt:
 
-3. CAU HINH API KEY (BAT BUOC)
+  (1) Cài thư viện:
+      pip install -r requirements.txt
+
+  (2) Chạy giao diện web dự báo 7 ngày:
+      python -m src.app
+      -> Mở trình duyệt tại http://127.0.0.1:8765
+      (Lần đầu chạy khi chưa có thư mục models/, hệ thống tự động huấn luyện đủ
+       114 mô hình Random Forest rồi mở web; các lần sau nạp thẳng trong vài giây.)
+
+  (3) Chạy riêng từng bước đánh giá và kiểm thử (tùy chọn):
+      python src/preprocess.py
+      python tests/test_leakage.py
+      python src/train_regression.py --export-prod --prod-model rf
+      python src/aqi.py --eval data/processed/test_predictions.csv
+      python -m src.pipeline --models models --at 2026-10-15T08:00 --output du_bao.csv
+      python -m unittest discover -s tests -v
+
+5. CẤU HÌNH API KEY VÀ BẢO MẬT
 --------------------------------------------------------------------------------
-API key KHONG duoc ghi trong ma nguon. Cach cau hinh:
-  (1) Dang ky tai khoan tai https://www.weatherbit.io, lay API key trong Dashboard.
-  (2) Copy file .env.example thanh .env (cung thu muc voi readme.txt).
-  (3) Sua dong trong .env:   WEATHERBIT_KEY=<api key cua ban>
-Cac script doc key bang python-dotenv: os.getenv("WEATHERBIT_KEY").
+Chạy hệ thống trên dữ liệu đã lưu KHÔNG cần API key.
+Chỉ khi cần thu thập lại dữ liệu từ Weatherbit:
+  (1) Sao chép .env.example thành .env.
+  (2) Điền: WEATHERBIT_KEY=<api_key_cua_ban>
+  (3) Chạy: python src/collect_data.py ; python src/check_data.py
+Tuyệt đối không đưa file .env hay API key vào mã nguồn, Git hoặc file nộp bài.
 
-4. THU THAP DU LIEU (TV1)
+6. NGUỒN DỮ LIỆU VÀ THƯ VIỆN SỬ DỤNG
 --------------------------------------------------------------------------------
-    python src/collect_data.py                    # mac dinh: 13/01/2022 -> hom nay
-    python src/collect_data.py --start 2024-01-01 --end 2024-03-01
-    python src/check_data.py                      # gop + kiem tra -> data/*.csv
-
-- Endpoint: https://api.weatherbit.io/v2.0/history/airquality
-            https://api.weatherbit.io/v2.0/history/hourly
-- Toa do: lat = 21.0285, lon = 105.8542 (Hoan Kiem, Ha Noi).
-- Moi lan goi lay 1 thang; moi thang luu 1 file trong data/raw/. Chay lai script
-  se bo qua file da co, nen co the tai tiep khi het luot (gioi han 1500 luot/ngay)
-  hoac mat mang. Muon tai lai 1 thang thi xoa file thang do.
-- Weatherbit chi co du lieu chat luong khong khi tu 13/01/2022.
-
-Ket qua lan tai hien tai (ngay tai: 08/12/2026, xem data/download_log.csv):
-  airquality_hanoi.csv : 42 961 ban ghi, 13/01/2022 00:00 -> 08/12/2026 00:00 (gio HN)
-  weather_hanoi.csv    : 42 960 ban ghi, 13/01/2022 07:00 -> 08/12/2026 06:00 (gio HN)
-  Khong thieu gio nao; 42 954 gio co o ca hai bang.
-
-5. QUY UOC THOI GIAN / MUI GIO (QUAN TRONG KHI GHEP BANG)
---------------------------------------------------------------------------------
-- Cot khoa de ghep hai bang: `ts` (Unix timestamp, UTC) hoac `timestamp_utc`.
-- `datetime_local` = timestamp_utc + 7 gio (Asia/Ho_Chi_Minh, khong co gio mua he).
-- Chu y: tham so start_date/end_date cua /history/airquality duoc hieu theo GIO
-  DIA PHUONG (vd 2026-10-10 -> 2026-10-09 17:00 UTC den 2026-10-10 17:00 UTC,
-  tra ve 25 dong vi lay ca 2 dau mut), con /history/hourly hieu theo UTC
-  (00:00 -> 23:00 UTC). Vi vay KHONG ghep theo ngay/cot `datetime` cua API,
-  phai ghep theo `ts`. check_data.py da bo cac dong trung `ts`.
-- Cot `datetime` goc cua API (dang "2026-10-10:17") la gio UTC.
-
-5b. CACH A VA CACH B
---------------------------------------------------------------------------------
-- Cach A (chi dung quan sat): dau vao tai thoi diem t chi gom so lieu da quan sat
-  den gio t (airquality_hanoi.csv + weather_hanoi.csv). Du lieu: 01/2022 -> 12/2026.
-- Cach B (them du bao thoi tiet): ngoai dau vao Cach A, dung them ban DU BAO thoi
-  tiet cho gio t+h da duoc phat ra truoc thoi diem t (forecast_hanoi.csv).
-  * Weatherbit khong cung cap Historical Forecast qua API, nen lay tu Open-Meteo
-    Previous Runs API (mien phi, khong can key, giay phep CC BY 4.0).
-    Chay: python src/collect_forecast.py ; python src/check_forecast.py
-  * Cot <bien>_d1: du bao phat ra truoc ~1 ngay (leadtime 24-47 gio);
-    <bien>_d2: phat ra truoc ~2 ngay (48-71 gio). Bien: temperature_2m,
-    relative_humidity_2m, precipitation, wind_speed_10m (m/s), wind_direction_10m,
-    surface_pressure, cloud_cover, shortwave_radiation.
-  * QUY TAC CHONG RO RI: khi du bao PM2.5 cho gio t+h, lay dong forecast co
-    ts = ts(t+h). Dung *_d1 khi h <= 18 gio (de du thoi gian ban du bao duoc
-    cong bo); dung *_d2 khi 18 < h <= 42. TUYET DOI khong dung cot quan sat
-    cua weather_hanoi.csv tai gio t+h.
-  * Khoang thoi gian: 20/01/2024 19:00 -> 09/12/2026 06:00 (gio HN), 25 284 gio,
-    khong thieu. Truoc 01/2024 Open-Meteo chi luu nhiet do nen khong dung.
-    => So sanh A va B cong bang: danh gia ca hai tren cung tap test (tu 2024).
-  * Do chinh xac du bao so voi quan sat Weatherbit: nhiet do MAE 1.1 C (r=0.97),
-    do am MAE 5.6% (r=0.85), ap suat r=0.99, gio r=0.57, mua r=0.26 (mua kho du bao).
-
-6. MO TA COT
---------------------------------------------------------------------------------
-airquality_hanoi.csv:
-  ts, timestamp_utc, datetime_local
-  aqi   AQI do Weatherbit tinh (thang US EPA)       [chi tham khao / doi chieu]
-  pm25  PM2.5 (ug/m3)   <- BIEN MUC TIEU
-  pm10  PM10 (ug/m3);  o3, no2, so2 (ug/m3);  co (ug/m3)
-weather_hanoi.csv:
-  temp, app_temp, dewpt (do C); rh (%); pres, slp (mb); wind_spd, wind_gust_spd (m/s);
-  wind_dir (do); precip (mm/h); clouds (%); vis (km); uv; solar_rad, ghi, dni, dhi (W/m2);
-  snow (mm); weather_code, weather_description; pod (d = ngay, n = dem);
-  revision_status (final = da chot, interim = tam thoi).
-
-7. LUU Y CHO CAC THANH VIEN KHAC (TV2 - TV5)
---------------------------------------------------------------------------------
-- Du lieu la SO LIEU MO HINH (Weatherbit tong hop tu mo hinh CAMS/SILAM...),
-  khong phai so do tram quan trac. Phai ghi ro trong bao cao.
-- Bang weather co 144 dong `interim` o cuoi (gom ca vai gio sau thoi diem tai,
-  tuc la so lieu tam/du bao) -> nen bo khi huan luyen.
-- NaN: airquality pm25 = 2 dong, o3/no2/so2/co = 74 dong; weather ~4 dong/cot.
-- Co gia tri cuc tri can xem xet (pm25 max 457, pm10 max 1103, co max 15956).
-- Dau vao mo hinh chi duoc dung thong tin co tai thoi diem du bao (tranh ro ri).
-
-8. BAO MAT VA NOP BAI
---------------------------------------------------------------------------------
-- Khong nop file .env. Truoc khi nen ma nguon, kiem tra khong con API key trong code.
-- Nop: ma nguon (file nen), readme.txt, bao cao PDF.
-- Thu vien dung o phan thu thap du lieu: requests, pandas, python-dotenv.
-- Nguon du lieu: Weatherbit API (Cach A) va Open-Meteo (Cach B, CC BY 4.0 -
-  phai ghi nguon "Weather data by Open-Meteo.com" trong bao cao).
+- Weatherbit API v2.0 (https://www.weatherbit.io/api) — dữ liệu mô hình CAMS/SILAM.
+- Weather data by Open-Meteo.com (giấy phép CC BY 4.0) — dự báo thời tiết Cách B.
+- Chuẩn AQI US EPA 2012 & 2024 và thuật toán NowCast 12 giờ.
+- Thư viện Python: pandas, numpy, scikit-learn, statsmodels, matplotlib,
+  seaborn, joblib, requests, python-dotenv.
+================================================================================

@@ -233,7 +233,7 @@ async function start() {
     updateHours();
     if (data.has_models) {
       const mode = byId("mode");
-      mode.add(new Option("Mô hình TV3", "model"));
+      mode.replaceChildren(new Option("Mô hình TV3", "model"));
       mode.value = "model";
     }
     await runForecast();

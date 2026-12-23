@@ -33,10 +33,13 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 import joblib
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+import sklearn
 from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
@@ -60,10 +63,10 @@ ML_EVAL_HORIZONS = [1, 3, 6, 12, 24, 42, 48, 72]
 CLIM_ONLY_HORIZONS = [120, 168]
 ALL_EVAL_HORIZONS = ML_EVAL_HORIZONS + CLIM_ONLY_HORIZONS
 
-# Cấu hình mặc định tốt cho Random Forest (đã cân bằng tốc độ & chống overfit)
+# Cấu hình mặc định tốt cho Random Forest (đã chốt từ tinh chỉnh trên tập Validation)
 DEFAULT_RF_PARAMS = {
     "n_estimators": 150,
-    "max_depth": 16,
+    "max_depth": 10,
     "min_samples_leaf": 10,
     "max_features": 0.5,
     "random_state": 42,
@@ -572,6 +575,11 @@ def export_production_models(prod_model: str, rf_params: dict) -> None:
         "feature_columns": feature_cols,
         "climatology_path": "data/processed/climatology.csv",
         "params_path": "data/processed/params.json",
+        "environment": {
+            "python_version": sys.version.split()[0],
+            "sklearn_version": sklearn.__version__,
+            "joblib_version": joblib.__version__,
+        },
     }
     (MODELS_DIR / "metadata.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"

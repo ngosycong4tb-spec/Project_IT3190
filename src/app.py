@@ -9,10 +9,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from . import preprocess
 from .pipeline import ForecastError, ForecastPipeline
 
 
 ASSETS = Path(__file__).with_name("tv5_web")
+DEFAULT_MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
+TUNED_RF_PARAMS = {
+    "n_estimators": 150,
+    "max_depth": 10,
+    "min_samples_leaf": 10,
+    "max_features": 0.5,
+    "random_state": 42,
+    "n_jobs": -1,
+}
 STATIC_ROUTES = {
     "/": ("index.html", "text/html"),
     "/app.css": ("app.css", "text/css"),
@@ -58,13 +68,58 @@ def make_server(pipeline: ForecastPipeline, port: int) -> ThreadingHTTPServer:
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)
 
 
+def is_models_ready(models_dir: Path) -> bool:
+    meta_path = models_dir / "metadata.json"
+    if not meta_path.is_file():
+        return False
+    try:
+        info = json.loads(meta_path.read_text(encoding="utf-8-sig"))
+    except (json.JSONDecodeError, UnicodeError, OSError):
+        return False
+    model_type = info.get("model_type")
+    if model_type not in ("rf", "hgb", "lr"):
+        return False
+    if info.get("max_horizon") != preprocess.MAX_H:
+        return False
+    pattern = f"{model_type}_{{mode}}_h{{h:02d}}.joblib"
+    if info.get("model_filename_pattern") != pattern:
+        return False
+    return all(
+        (models_dir / pattern.format(mode=mode, h=h)).is_file()
+        for mode, max_h in preprocess.MAX_H.items()
+        for h in range(1, max_h + 1)
+    )
+
+
+def ensure_models(models_arg: Path | None, model_type: str = "rf", retrain: bool = False) -> Path:
+    if models_arg is not None:
+        return models_arg
+    if not retrain and is_models_ready(DEFAULT_MODELS_DIR):
+        print(f"Đã có đủ 114 mô hình TV3 tại {DEFAULT_MODELS_DIR}.", flush=True)
+        return DEFAULT_MODELS_DIR
+
+    print(
+        f"Chưa có đủ bộ mô hình TV3 tại {DEFAULT_MODELS_DIR} (hoặc yêu cầu huấn luyện lại). "
+        f"Đang tự động huấn luyện 114 mô hình ({model_type.upper()})...",
+        flush=True,
+    )
+    from . import train_regression
+
+    train_regression.export_production_models(model_type, dict(TUNED_RF_PARAMS))
+    return DEFAULT_MODELS_DIR
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Mở dashboard PM2.5 trên máy tính này.")
+    parser = argparse.ArgumentParser(description="Mở dashboard PM2.5 trên máy tính này (tự động huấn luyện nếu thiếu mô hình).")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--models", type=Path, help="Thư mục mô hình TV3 hoặc một tệp .joblib gộp")
+    parser.add_argument("--models", type=Path, help="Thư mục mô hình TV3 hoặc một tệp .joblib gộp (mặc định: tự dùng/train models/)")
+    parser.add_argument("--model-type", default="rf", choices=("rf", "hgb", "lr"), help="Loại mô hình tự huấn luyện khi chưa có models/ (mặc định: rf)")
+    parser.add_argument("--retrain", action="store_true", help="Ép huấn luyện lại toàn bộ 114 mô hình trước khi chạy web")
     args = parser.parse_args()
     try:
-        with make_server(ForecastPipeline(args.models), args.port) as server:
+        model_path = ensure_models(args.models, model_type=args.model_type, retrain=args.retrain)
+        print(f"Đang nạp mô hình TV3 từ {model_path} ...", flush=True)
+        with make_server(ForecastPipeline(model_path), args.port) as server:
             print(f"Mở http://127.0.0.1:{server.server_port} để xem dự báo. Nhấn Ctrl+C để dừng.", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:
