@@ -211,15 +211,6 @@ def build_features(clean: pd.DataFrame, horizon: int, caps: dict,
     out["pm25_diff1h"] = pm - pm.shift(1)
     out["pm25_diff24h"] = pm - pm.shift(24)
 
-    # Nền bụi trung hạn 2-7 ngày (chỉ dùng quá khứ kết thúc tại t; min_periods=24 để ổn định ở biên)
-    out["pm25_lag48"] = pm.shift(48)
-    out["pm25_mean48h"] = pm.rolling(48, min_periods=24).mean()
-    out["pm25_mean72h"] = pm.rolling(72, min_periods=24).mean()
-    out["pm25_mean168h"] = pm.rolling(168, min_periods=24).mean()
-    out["pm25_median168h"] = pm.rolling(168, min_periods=24).median()
-    out["pm25_ratio_24_168"] = out["pm25_mean24h"] / out["pm25_mean168h"].clip(lower=1.0)
-    out["pm25_diff_from_168"] = pm - out["pm25_mean168h"]
-
     for c in CLIP_COLS:
         out[f"{c}_lag0"] = f[c]
         out[f"{c}_lag1"] = f[c].shift(1)
@@ -232,29 +223,16 @@ def build_features(clean: pd.DataFrame, horizon: int, caps: dict,
     for w in [3, 6, 24]:
         out[f"precip_sum{w}h"] = f["precip"].rolling(w, min_periods=w).sum()
     out["wind_spd_mean6h"] = f["wind_spd"].rolling(6, min_periods=6).mean()
-    out["wind_spd_mean24h"] = f["wind_spd"].rolling(24, min_periods=12).mean()
-    out["dewpt_dep_lag0"] = f["temp"] - f["dewpt"]
     out["temp_diff24h"] = f["temp"] - f["temp"].shift(24)
     out["pres_diff3h"] = f["pres"] - f["pres"].shift(3)
-    out["pres_diff24h"] = f["pres"] - f["pres"].shift(24)
 
     target_utc = clean.index + pd.Timedelta(hours=horizon)
 
-    # Cách B: dự báo thời tiết cho giờ đích t+h và tích lũy trên chặng (t+1..t+h), phát ra trước t
+    # Cách B: dự báo thời tiết cho giờ đích t+h, phát ra trước t (chọn _d1/_d2 trong load_forecast)
     if forecast is not None:
         fc = forecast.reindex(target_utc)
         for c in fc.columns:
             out[f"fc_{c}"] = fc[c].to_numpy()
-        w_fc = max(1, horizon)
-        out["fc_precip_sum_path"] = forecast["precip"].rolling(w_fc, min_periods=1).sum().reindex(target_utc).to_numpy()
-        out["fc_wind_mean_path"] = forecast["wind_spd"].rolling(w_fc, min_periods=1).mean().reindex(target_utc).to_numpy()
-        out["fc_wind_max_path"] = forecast["wind_spd"].rolling(w_fc, min_periods=1).max().reindex(target_utc).to_numpy()
-        out["fc_wind_v_mean_path"] = forecast["wind_v"].rolling(w_fc, min_periods=1).mean().reindex(target_utc).to_numpy()
-        out["fc_rh_mean_path"] = forecast["rh"].rolling(w_fc, min_periods=1).mean().reindex(target_utc).to_numpy()
-        out["fc_temp_diff"] = out["fc_temp"] - out["temp_lag0"]
-        out["fc_rh_diff"] = out["fc_rh"] - out["rh_lag0"]
-        out["fc_pres_diff"] = out["fc_pres"] - out["pres_lag0"]
-        out["fc_wind_spd_diff"] = out["fc_wind_spd"] - out["wind_spd_lag0"]
 
     # Lịch theo giờ Hà Nội của thời điểm đích (luôn biết trước)
     tl = target_utc + LOCAL_OFFSET
@@ -262,8 +240,8 @@ def build_features(clean: pd.DataFrame, horizon: int, caps: dict,
     out["hour_cos"] = np.cos(2 * np.pi * tl.hour / 24)
     out["month_sin"] = np.sin(2 * np.pi * (tl.month - 1) / 12)
     out["month_cos"] = np.cos(2 * np.pi * (tl.month - 1) / 12)
-    out["dayofweek"] = tl.day_of_week
-    out["is_weekend"] = (tl.day_of_week >= 5).astype(int)
+    out["dayofweek"] = tl.dayofweek
+    out["is_weekend"] = (tl.dayofweek >= 5).astype(int)
     out["dry_season"] = np.isin(tl.month, [11, 12, 1, 2, 3]).astype(int)
 
     # Nhãn: PM2.5 gốc (đã loại lỗi, KHÔNG điền) tại t+h

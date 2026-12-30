@@ -116,22 +116,6 @@ class TestTV5Pipeline(unittest.TestCase):
         with self.assertRaisesRegex(ForecastError, "cách B"):
             pipeline.forecast(DEMO_TIME, mode="model")
 
-    def test_actuals_matches_weatherbit_and_handles_tail_gracefully(self):
-        forecast_rows = self.pipeline.forecast(DEMO_TIME)["rows"]
-        self.assertNotIn("actual_pm25", forecast_rows[0])
-
-        actuals = self.pipeline.actuals(DEMO_TIME)
-        self.assertEqual(len(actuals["values"]), 168)
-        self.assertEqual(actuals["available_count"], 168)
-        target_first = self.pipeline.air.loc[self.pipeline.air["datetime_local"] == "2026-10-15 09:00:00", "pm25"].iloc[0]
-        self.assertEqual(actuals["values"][0], round(float(target_first), 2))
-
-        tail_actuals = self.pipeline.actuals("2026-12-02T00:00")
-        self.assertEqual(len(tail_actuals["values"]), 168)
-        self.assertEqual(tail_actuals["available_count"], 144)
-        self.assertIsNotNone(tail_actuals["values"][143])
-        self.assertIsNone(tail_actuals["values"][144])
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,13 +30,9 @@ class ForecastPipeline:
         self.first = max(self.clean.index.min(), pd.Timestamp(preprocess.TEST_START))
         self.last = self.clean.index.max()
         self.seasonal = preprocess.climatology(self.clean).set_index(["month", "hour_local"])
-        self.air = preprocess.load_air_quality()
-        pm25_lo, pm25_hi = preprocess.VALID_RANGE["pm25"]
-        raw_pm25 = pd.to_numeric(self.air["pm25"], errors="coerce")
-        self.actual_pm25 = raw_pm25.where((raw_pm25 >= pm25_lo) & (raw_pm25 <= pm25_hi))
         self.models = None
-        self.horizon_weights: dict[int, tuple[float, float]] = {}
         if model_bundle is not None:
+            self.air = preprocess.load_air_quality()
             self.weather = preprocess.load_weather()
             self.forecasts = {
                 "_d1": preprocess.forecast_for("B", 1),
@@ -46,23 +42,14 @@ class ForecastPipeline:
                 "clip_caps": caps,
                 "feature_columns": {mode: preprocess.load_dataset(mode, 1)[3] for mode in preprocess.MAX_H},
             }
-            self.models, self.horizon_weights = self._load_models(model_bundle, self.params["feature_columns"])
+            self.models = self._load_models(model_bundle, self.params["feature_columns"])
 
     @staticmethod
-    def _set_single_thread(model) -> None:
-        if isinstance(model, RandomForestRegressor):
-            model.n_jobs = 1
-        for est in getattr(model, "estimators_", ()):
-            if isinstance(est, RandomForestRegressor):
-                est.n_jobs = 1
-
-    @staticmethod
-    def _load_models(path: Path, feature_columns: Mapping[str, list[str]]) -> tuple[Mapping, dict[int, tuple[float, float]]]:
+    def _load_models(path: Path, feature_columns: Mapping[str, list[str]]) -> Mapping:
         expected = [(mode, h) for mode, max_h in preprocess.MAX_H.items() for h in range(1, max_h + 1)]
-        horizon_weights: dict[int, tuple[float, float]] = {}
         # Joblib chỉ dùng với tệp cục bộ từ nguồn tin cậy.
         if path.is_dir():
-            models, horizon_weights = ForecastPipeline._load_model_directory(path, expected, feature_columns)
+            models = ForecastPipeline._load_model_directory(path, expected, feature_columns)
         else:
             models = joblib.load(path)
         if not isinstance(models, Mapping):
@@ -72,12 +59,15 @@ class ForecastPipeline:
             mode, hour = missing[0]
             raise ForecastError(f"Tệp mô hình thiếu {len(missing)} bộ dự báo hợp lệ, ví dụ {mode} +{hour} giờ.")
         for key in expected:
-            ForecastPipeline._set_single_thread(models[key])
-        return models, horizon_weights
+            model = models[key]
+            if isinstance(model, RandomForestRegressor):
+                # Mỗi lần dự báo chỉ đưa một dòng vào từng mô hình.
+                model.n_jobs = 1
+        return models
 
     @staticmethod
     def _load_model_directory(path: Path, expected: list[tuple[str, int]],
-                              feature_columns: Mapping[str, list[str]]) -> tuple[dict, dict[int, tuple[float, float]]]:
+                              feature_columns: Mapping[str, list[str]]) -> dict:
         try:
             info = json.loads((path / "metadata.json").read_text(encoding="utf-8-sig"))
         except (json.JSONDecodeError, UnicodeError) as exc:
@@ -85,8 +75,8 @@ class ForecastPipeline:
         if not isinstance(info, dict):
             raise ForecastError("metadata.json của TV3 cần chứa cấu hình mô hình.")
         model_type = info.get("model_type")
-        if model_type not in ("rf", "hgb", "lr", "ens"):
-            raise ForecastError("Loại mô hình trong metadata.json phải là ens, rf, hgb hoặc lr.")
+        if model_type not in ("rf", "hgb", "lr"):
+            raise ForecastError("Loại mô hình trong metadata.json phải là rf, hgb hoặc lr.")
         if info.get("max_horizon") != preprocess.MAX_H:
             raise ForecastError("Bộ mô hình TV3 cần đủ 72 mốc cách A và 42 mốc cách B.")
         if info.get("feature_columns") != feature_columns:
@@ -105,13 +95,7 @@ class ForecastPipeline:
             if columns is not None and list(columns) != feature_columns[mode]:
                 raise ForecastError(f"Đặc trưng của mô hình {file.name} không khớp metadata.json.")
             models[(mode, h)] = model
-        weights: dict[int, tuple[float, float]] = {}
-        raw_weights = info.get("horizon_weights")
-        if isinstance(raw_weights, dict):
-            for k, pair in raw_weights.items():
-                if isinstance(pair, list) and len(pair) == 2:
-                    weights[int(k)] = (float(pair[0]), float(pair[1]))
-        return models, weights
+        return models
 
     def metadata(self) -> dict:
         start = self.first + preprocess.LOCAL_OFFSET
@@ -127,7 +111,7 @@ class ForecastPipeline:
         }
 
     def _predict_method(self, anchor: pd.Timestamp, mode: str) -> dict[int, float]:
-        history_start = anchor - pd.Timedelta(hours=192)
+        history_start = anchor - pd.Timedelta(hours=48)
         air = self.air.loc[history_start:anchor]
         weather = self.weather.loc[history_start:anchor]
         forecast = self.forecasts if mode == "B" else None
@@ -143,10 +127,12 @@ class ForecastPipeline:
             value = float(output[0])
             if not math.isfinite(value):
                 raise ForecastError(f"Mô hình {mode} +{horizon} giờ trả về giá trị PM2.5 không hợp lệ.")
-            values[horizon] = max(0.0, value)
+            values[horizon] = value
         return values
 
-    def _parse_local_time(self, time_local: str) -> tuple[pd.Timestamp, pd.Timestamp]:
+    def forecast(self, time_local: str, mode: str = "demo", standard: str = "2012") -> dict:
+        if mode not in ("demo", "model") or standard not in STANDARDS:
+            raise ForecastError("Chế độ dự báo hoặc phiên bản EPA không hợp lệ.")
         try:
             local = pd.Timestamp(time_local)
         except (ValueError, TypeError) as exc:
@@ -156,32 +142,6 @@ class ForecastPipeline:
         anchor = local - preprocess.LOCAL_OFFSET
         if not self.first <= anchor <= self.last:
             raise ForecastError("Giờ đã chọn nằm ngoài khoảng dữ liệu có thể chạy lại.")
-        return local, anchor
-
-    def actuals(self, time_local: str) -> dict:
-        """Tra cứu PM2.5 thực tế (Weatherbit) sau mốc t để đối chiếu backtest; KHÔNG dùng làm đầu vào dự báo."""
-        local, anchor = self._parse_local_time(time_local)
-        values: list[float | None] = []
-        available = 0
-        for h in range(1, preprocess.WEEK_H + 1):
-            target_utc = anchor + pd.Timedelta(hours=h)
-            val = self.actual_pm25.get(target_utc)
-            if val is not None and pd.notna(val) and math.isfinite(float(val)):
-                values.append(round(float(val), 2))
-                available += 1
-            else:
-                values.append(None)
-        return {
-            "issued_at_local": local.isoformat(timespec="minutes"),
-            "source": "Weatherbit (CAMS/SILAM)",
-            "values": values,
-            "available_count": available,
-        }
-
-    def forecast(self, time_local: str, mode: str = "demo", standard: str = "2012") -> dict:
-        if mode not in ("demo", "model") or standard not in STANDARDS:
-            raise ForecastError("Chế độ dự báo hoặc phiên bản EPA không hợp lệ.")
-        local, anchor = self._parse_local_time(time_local)
 
         at_anchor = self.clean.at[anchor, "pm25"]
         if pd.isna(at_anchor):
@@ -205,11 +165,10 @@ class ForecastPipeline:
                 pm25 = float(at_anchor)
                 source = "persistence"
             elif h <= preprocess.MAX_H["B"]:
-                w_a, w_b = self.horizon_weights.get(h, (0.5, 0.5))
-                pm25 = max(0.0, w_a * values_a[h] + w_b * values_b[h])
+                pm25 = (values_a[h] + values_b[h]) / 2.0
                 source = "ensemble"
             else:
-                pm25 = max(0.0, values_a[h])
+                pm25 = values_a[h]
                 source = "A"
 
             converted = aqi.predict_pm25_to_output(pm25, pm25_standard=standard)
