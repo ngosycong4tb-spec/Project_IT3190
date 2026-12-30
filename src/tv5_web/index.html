@@ -41,11 +41,19 @@
       <section class="card graph-panel" aria-labelledby="chart-title">
         <div class="section-head">
           <div><h2 id="chart-title">PM2.5 theo giờ</h2><p id="chart-caption"></p></div>
-          <div class="legend" aria-label="Chú giải biểu đồ">
-            <span><i></i><span id="near-legend">Giữ nguyên</span></span>
-            <span><i></i>Mức theo mùa</span>
+          <div class="chart-controls">
+            <label class="toggle-actual">
+              <input type="checkbox" id="show-actual">
+              <span>Đối chiếu thực tế (Weatherbit)</span>
+            </label>
+            <div class="legend" aria-label="Chú giải biểu đồ">
+              <span class="legend-near"><i></i><span id="near-legend">Giữ nguyên</span></span>
+              <span class="legend-seasonal"><i></i>Mức theo mùa</span>
+              <span class="legend-actual" id="actual-legend" hidden><i></i>Thực tế (Weatherbit)</span>
+            </div>
           </div>
         </div>
+        <div class="backtest-bar" id="backtest-bar" hidden></div>
         <div class="graph" id="graph">
           <canvas id="chart" role="img" aria-label="Biểu đồ PM2.5 trong 168 giờ. Số liệu theo từng giờ nằm trong bảng bên dưới."></canvas>
           <div class="tooltip" id="tooltip" aria-hidden="true" hidden></div>
@@ -65,7 +73,7 @@
         </div>
         <div class="table-scroll" tabindex="0" aria-label="Bảng kết quả có thể cuộn">
           <table>
-            <thead><tr><th scope="col">Mốc dự báo</th><th scope="col">Giờ đích</th><th scope="col">PM2.5 (µg/m³)</th><th scope="col">AQI</th><th scope="col">Mức ô nhiễm</th><th scope="col">Nguồn kết quả</th></tr></thead>
+            <thead><tr><th scope="col">Mốc dự báo</th><th scope="col">Giờ đích</th><th scope="col">PM2.5 (µg/m³)</th><th scope="col" class="actual-col" hidden>Thực tế (µg/m³)</th><th scope="col" class="actual-col" hidden>Sai số</th><th scope="col">AQI</th><th scope="col">Mức ô nhiễm</th><th scope="col">Nguồn kết quả</th></tr></thead>
             <tbody id="rows"></tbody>
           </table>
         </div>

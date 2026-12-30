@@ -62,6 +62,14 @@ def make_server(pipeline: ForecastPipeline, port: int) -> ThreadingHTTPServer:
                     self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 else:
                     self.send_json(result)
+            elif url.path == "/api/actual":
+                query = parse_qs(url.query)
+                try:
+                    result = pipeline.actuals(query.get("at", [""])[0])
+                except ForecastError as exc:
+                    self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                else:
+                    self.send_json(result)
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -77,9 +85,12 @@ def is_models_ready(models_dir: Path) -> bool:
     except (json.JSONDecodeError, UnicodeError, OSError):
         return False
     model_type = info.get("model_type")
-    if model_type not in ("rf", "hgb", "lr"):
+    if model_type not in ("rf", "hgb", "lr", "ens"):
         return False
     if info.get("max_horizon") != preprocess.MAX_H:
+        return False
+    expected_cols = {mode: preprocess.load_dataset(mode, 1)[3] for mode in preprocess.MAX_H}
+    if info.get("feature_columns") != expected_cols:
         return False
     pattern = f"{model_type}_{{mode}}_h{{h:02d}}.joblib"
     if info.get("model_filename_pattern") != pattern:
@@ -91,7 +102,7 @@ def is_models_ready(models_dir: Path) -> bool:
     )
 
 
-def ensure_models(models_arg: Path | None, model_type: str = "rf", retrain: bool = False) -> Path:
+def ensure_models(models_arg: Path | None, model_type: str = "ens", retrain: bool = False) -> Path:
     if models_arg is not None:
         return models_arg
     if not retrain and is_models_ready(DEFAULT_MODELS_DIR):
@@ -99,7 +110,7 @@ def ensure_models(models_arg: Path | None, model_type: str = "rf", retrain: bool
         return DEFAULT_MODELS_DIR
 
     print(
-        f"Chưa có đủ bộ mô hình TV3 tại {DEFAULT_MODELS_DIR} (hoặc yêu cầu huấn luyện lại). "
+        f"Chưa có đủ bộ mô hình TV3 tại {DEFAULT_MODELS_DIR} (hoặc đặc trưng đã cập nhật). "
         f"Đang tự động huấn luyện 114 mô hình ({model_type.upper()})...",
         flush=True,
     )
@@ -113,7 +124,7 @@ def main():
     parser = argparse.ArgumentParser(description="Mở dashboard PM2.5 trên máy tính này (tự động huấn luyện nếu thiếu mô hình).")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--models", type=Path, help="Thư mục mô hình TV3 hoặc một tệp .joblib gộp (mặc định: tự dùng/train models/)")
-    parser.add_argument("--model-type", default="rf", choices=("rf", "hgb", "lr"), help="Loại mô hình tự huấn luyện khi chưa có models/ (mặc định: rf)")
+    parser.add_argument("--model-type", default="ens", choices=("ens", "rf", "hgb", "lr"), help="Loại mô hình tự huấn luyện khi chưa có models/ (mặc định: ens)")
     parser.add_argument("--retrain", action="store_true", help="Ép huấn luyện lại toàn bộ 114 mô hình trước khi chạy web")
     args = parser.parse_args()
     try:

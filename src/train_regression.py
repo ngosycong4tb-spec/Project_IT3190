@@ -40,8 +40,8 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 import sklearn
-from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
-from sklearn.linear_model import LinearRegression
+from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor, VotingRegressor
+from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -74,12 +74,80 @@ DEFAULT_RF_PARAMS = {
 }
 
 DEFAULT_HGB_PARAMS = {
-    "max_iter": 300,
-    "learning_rate": 0.05,
-    "max_leaf_nodes": 31,
-    "min_samples_leaf": 20,
+    "loss": "squared_error",
+    "max_iter": 350,
+    "learning_rate": 0.03,
+    "max_leaf_nodes": 23,
+    "min_samples_leaf": 40,
+    "l2_regularization": 5.0,
+    "early_stopping": True,
+    "validation_fraction": 0.1,
+    "n_iter_no_change": 20,
     "random_state": 42,
 }
+
+
+def hgb_params_for_horizon(horizon: int) -> dict:
+    """Siêu tham số HistGradientBoosting chuẩn hóa mạnh hơn cho chân trời xa (chọn trên Val)."""
+    params = dict(DEFAULT_HGB_PARAMS)
+    if horizon > 24:
+        params.update(max_leaf_nodes=15, min_samples_leaf=60, l2_regularization=15.0)
+    return params
+
+
+def optimize_ensemble_weights(
+    preds_val: List[np.ndarray],
+    y_val: np.ndarray,
+    shrink: float = 0.2,
+) -> Tuple[float, ...]:
+    """Tối ưu trọng số lồi CHỈ trên tập Validation (giảm MAE + 0.1*RMSE, co nhẹ về đều để tránh overfit)."""
+    k = len(preds_val)
+    y_v = np.asarray(y_val, dtype=float)
+    step = 0.05 if k <= 3 else 0.1
+    grid = np.round(np.arange(0.0, 1.0 + 1e-9, step), 4)
+    best_score = float("inf")
+    best_w = tuple([1.0 / k] * k)
+
+    def _score(w_tuple):
+        p = np.zeros_like(y_v)
+        for wi, pi in zip(w_tuple, preds_val):
+            p += wi * pi
+        mae = float(mean_absolute_error(y_v, p))
+        rmse = float(np.sqrt(mean_squared_error(y_v, p)))
+        return mae + 0.1 * rmse
+
+    if k == 2:
+        for w0 in grid:
+            cand = (float(w0), max(0.0, round(1.0 - float(w0), 4)))
+            sc = _score(cand)
+            if sc < best_score:
+                best_score, best_w = sc, cand
+    elif k == 3:
+        for w0 in grid:
+            for w1 in grid:
+                w2 = round(1.0 - float(w0) - float(w1), 4)
+                if w2 < -1e-9:
+                    continue
+                cand = (float(w0), float(w1), max(0.0, w2))
+                sc = _score(cand)
+                if sc < best_score:
+                    best_score, best_w = sc, cand
+    elif k == 4:
+        for w0 in grid:
+            for w1 in grid:
+                for w2 in grid:
+                    w3 = round(1.0 - float(w0) - float(w1) - float(w2), 4)
+                    if w3 < -1e-9:
+                        continue
+                    cand = (float(w0), float(w1), float(w2), max(0.0, w3))
+                    sc = _score(cand)
+                    if sc < best_score:
+                        best_score, best_w = sc, cand
+
+    unif = 1.0 / k
+    smoothed = [(1.0 - shrink) * wi + shrink * unif for wi in best_w]
+    total = sum(smoothed)
+    return tuple(round(wi / total, 4) for wi in smoothed)
 
 
 # ==============================================================================
@@ -116,17 +184,19 @@ def predict_climatology(target_time_utc: pd.Series, lookup: Dict[Tuple[int, int]
 # ==============================================================================
 # 2. KHỞI TẠO MÔ HÌNH & TINH CHỈNH SIÊU THAM SỐ RANDOM FOREST TRÊN TẬP VAL
 # ==============================================================================
-def make_model(model_name: str, rf_params: dict | None = None):
+def make_model(model_name: str, rf_params: dict | None = None, horizon: int = 24):
     if model_name == "lr":
         # Đúng quy ước TV2: chuẩn hóa đặc trưng bên trong pipeline, chỉ fit trên train
         return make_pipeline(StandardScaler(), LinearRegression())
+    if model_name == "ridge":
+        return make_pipeline(StandardScaler(), Ridge(alpha=1000.0))
     if model_name == "rf":
         params = dict(DEFAULT_RF_PARAMS)
         if rf_params:
             params.update(rf_params)
         return RandomForestRegressor(**params)
     if model_name == "hgb":
-        return HistGradientBoostingRegressor(**DEFAULT_HGB_PARAMS)
+        return HistGradientBoostingRegressor(**hgb_params_for_horizon(horizon))
     raise ValueError(f"Không hỗ trợ model_name='{model_name}'")
 
 
@@ -217,14 +287,20 @@ def run_evaluation(rf_params: dict) -> Tuple[pd.DataFrame, pd.DataFrame, dict]:
 
         if has_b:
             tr_b, va_b, te_b, cols_b = prep.load_dataset("B", h)
-            # Căn chỉnh đúng cùng tập thời điểm trên Test giữa A và B để so sánh công bằng
+            # Căn chỉnh đúng cùng tập thời điểm trên Val và Test giữa A và B để so sánh công bằng
+            common_va = va_a.index.intersection(va_b.index)
+            va_a_eval = va_a.loc[common_va]
+            va_b_eval = va_b.loc[common_va]
             common_idx = te_a.index.intersection(te_b.index)
             te_a_eval = te_a.loc[common_idx]
             te_b_eval = te_b.loc[common_idx]
         else:
+            va_a_eval = va_a
+            va_b_eval = None
             te_a_eval = te_a
             te_b_eval = None
 
+        y_val = va_a_eval["y_pm25"].to_numpy(dtype=float)
         y_true = te_a_eval["y_pm25"].to_numpy(dtype=float)
 
         # 1) Baselines không cần học: Persistence & Climatology
@@ -240,8 +316,10 @@ def run_evaluation(rf_params: dict) -> Tuple[pd.DataFrame, pd.DataFrame, dict]:
                 "neg_preds": 0,
             })
 
-        # 2) Huấn luyện 3 thuật toán ML (LR, RF, HGB) cho Cách A (và Cách B nếu h <= 42)
+        # 2) Huấn luyện 3 thuật toán ML (LR, RF, HGB) cho Cách A (và Cách B nếu h <= 42) + Ensemble (Val-opt)
         final_preds: Dict[str, np.ndarray] = {}
+        va_preds: Dict[Tuple[str, str], np.ndarray] = {}
+        te_preds: Dict[Tuple[str, str], np.ndarray] = {}
 
         for mkey, mlabel in [
             ("lr", "LinearRegression"),
@@ -249,15 +327,18 @@ def run_evaluation(rf_params: dict) -> Tuple[pd.DataFrame, pd.DataFrame, dict]:
             ("hgb", "HistGradientBoosting"),
         ]:
             # --- Cách A ---
-            model_a = make_model(mkey, rf_params=rf_params)
+            model_a = make_model(mkey, rf_params=rf_params, horizon=h)
             model_a.fit(tr_a[cols_a], tr_a["y_pm25"])
 
             tr_mae_a = regression_metrics(tr_a["y_pm25"], np.clip(model_a.predict(tr_a[cols_a]), 0, None))["mae"]
-            va_mae_a = regression_metrics(va_a["y_pm25"], np.clip(model_a.predict(va_a[cols_a]), 0, None))["mae"]
+            va_pred_a = np.clip(model_a.predict(va_a_eval[cols_a]), 0.0, None)
+            va_mae_a = regression_metrics(y_val, va_pred_a)["mae"]
 
             raw_pred_a = model_a.predict(te_a_eval[cols_a])
             n_neg_a = int((raw_pred_a < 0).sum())
             pred_a = np.clip(raw_pred_a, 0.0, None)
+            va_preds[(mkey, "A")] = va_pred_a
+            te_preds[(mkey, "A")] = pred_a
             m_a = regression_metrics(y_true, pred_a)
             metric_rows.append({
                 "horizon_h": h, "mode": "A", "model": mlabel,
@@ -274,15 +355,18 @@ def run_evaluation(rf_params: dict) -> Tuple[pd.DataFrame, pd.DataFrame, dict]:
 
             # --- Cách B & Kết hợp 50/50 (A+B) nếu h <= 42 ---
             if has_b:
-                model_b = make_model(mkey, rf_params=rf_params)
+                model_b = make_model(mkey, rf_params=rf_params, horizon=h)
                 model_b.fit(tr_b[cols_b], tr_b["y_pm25"])
 
                 tr_mae_b = regression_metrics(tr_b["y_pm25"], np.clip(model_b.predict(tr_b[cols_b]), 0, None))["mae"]
-                va_mae_b = regression_metrics(va_b["y_pm25"], np.clip(model_b.predict(va_b[cols_b]), 0, None))["mae"]
+                va_pred_b = np.clip(model_b.predict(va_b_eval[cols_b]), 0.0, None)
+                va_mae_b = regression_metrics(y_val, va_pred_b)["mae"]
 
                 raw_pred_b = model_b.predict(te_b_eval[cols_b])
                 n_neg_b = int((raw_pred_b < 0).sum())
                 pred_b = np.clip(raw_pred_b, 0.0, None)
+                va_preds[(mkey, "B")] = va_pred_b
+                te_preds[(mkey, "B")] = pred_b
                 m_b = regression_metrics(y_true, pred_b)
                 metric_rows.append({
                     "horizon_h": h, "mode": "B", "model": mlabel,
@@ -310,6 +394,44 @@ def run_evaluation(rf_params: dict) -> Tuple[pd.DataFrame, pd.DataFrame, dict]:
             else:
                 final_preds[mkey] = pred_a
 
+        # --- Ensemble đa mô hình tối ưu trọng số trên Validation ---
+        if has_b:
+            w_ens = optimize_ensemble_weights(
+                [va_preds[("rf", "A")], va_preds[("rf", "B")], va_preds[("hgb", "A")], va_preds[("hgb", "B")]],
+                y_val,
+            )
+            ens_va = (
+                w_ens[0] * va_preds[("rf", "A")] + w_ens[1] * va_preds[("rf", "B")]
+                + w_ens[2] * va_preds[("hgb", "A")] + w_ens[3] * va_preds[("hgb", "B")]
+            )
+            ens_te = (
+                w_ens[0] * te_preds[("rf", "A")] + w_ens[1] * te_preds[("rf", "B")]
+                + w_ens[2] * te_preds[("hgb", "A")] + w_ens[3] * te_preds[("hgb", "B")]
+            )
+            ens_mode = "A+B (Val-opt)"
+        else:
+            ridge_a = make_model("ridge", horizon=h)
+            ridge_a.fit(tr_a[cols_a], tr_a["y_pm25"])
+            ridge_va = np.clip(ridge_a.predict(va_a_eval[cols_a]), 0.0, None)
+            ridge_te = np.clip(ridge_a.predict(te_a_eval[cols_a]), 0.0, None)
+            w_ens = optimize_ensemble_weights(
+                [va_preds[("rf", "A")], va_preds[("hgb", "A")], ridge_va],
+                y_val,
+            )
+            ens_va = w_ens[0] * va_preds[("rf", "A")] + w_ens[1] * va_preds[("hgb", "A")] + w_ens[2] * ridge_va
+            ens_te = w_ens[0] * te_preds[("rf", "A")] + w_ens[1] * te_preds[("hgb", "A")] + w_ens[2] * ridge_te
+            ens_mode = "A (Val-opt)"
+
+        m_ens = regression_metrics(y_true, ens_te)
+        va_mae_ens = regression_metrics(y_val, ens_va)["mae"]
+        metric_rows.append({
+            "horizon_h": h, "mode": ens_mode, "model": "Ensemble",
+            "n_test": len(y_true), "train_mae": np.nan, "val_mae": va_mae_ens,
+            "test_mae": m_ens["mae"], "test_rmse": m_ens["rmse"], "test_r2": m_ens["r2"],
+            "neg_preds": 0,
+        })
+        final_preds["ens"] = ens_te
+
         # Gom dữ liệu đầu ra chuẩn TV4
         target_local = pd.to_datetime(te_a_eval["target_time_utc"]) + prep.LOCAL_OFFSET
         frame = pd.DataFrame({
@@ -323,6 +445,7 @@ def run_evaluation(rf_params: dict) -> Tuple[pd.DataFrame, pd.DataFrame, dict]:
             "y_pred_lr": np.round(final_preds["lr"], 3),
             "y_pred_rf": np.round(final_preds["rf"], 3),
             "y_pred_hgb": np.round(final_preds["hgb"], 3),
+            "y_pred_ens": np.round(final_preds["ens"], 3),
         })
         tv4_frames.append(frame)
 
@@ -331,14 +454,13 @@ def run_evaluation(rf_params: dict) -> Tuple[pd.DataFrame, pd.DataFrame, dict]:
 
         # In tiến độ gọn đẹp
         rf_m = regression_metrics(y_true, final_preds["rf"])
-        lr_m = regression_metrics(y_true, final_preds["lr"])
         hgb_m = regression_metrics(y_true, final_preds["hgb"])
         tag = "A+B" if has_b else "A  "
         print(
             f"  h=+{h:>3}h [{tag}] | n={len(y_true):,} | "
-            f"LR MAE={lr_m['mae']:5.2f} (R2={lr_m['r2']:+.3f}) | "
             f"RF MAE={rf_m['mae']:5.2f} (R2={rf_m['r2']:+.3f}) | "
-            f"HGB MAE={hgb_m['mae']:5.2f} (R2={hgb_m['r2']:+.3f}) | {time.time() - t0:.1f}s"
+            f"HGB MAE={hgb_m['mae']:5.2f} (R2={hgb_m['r2']:+.3f}) | "
+            f"ENS MAE={m_ens['mae']:5.2f} (R2={m_ens['r2']:+.3f}) | {time.time() - t0:.1f}s"
         )
 
     # 3) Các mốc ngày 4..7 (h = 120h, 168h): theo phương án nhóm, dùng Climatology
@@ -371,10 +493,11 @@ def run_evaluation(rf_params: dict) -> Tuple[pd.DataFrame, pd.DataFrame, dict]:
             "y_true_pm25": np.round(y_true, 3),
             "y_pred_persistence": np.round(pred_pers, 3),
             "y_pred_climatology": np.round(pred_clim, 3),
-            # Ngày 4..7 phương án hệ thống dùng Climatology cho cả 3 cột để TV4 đánh giá trọn vẹn 1h..168h
+            # Ngày 4..7 phương án hệ thống dùng Climatology cho cả 4 cột để TV4 đánh giá trọn vẹn 1h..168h
             "y_pred_lr": np.round(pred_clim, 3),
             "y_pred_rf": np.round(pred_clim, 3),
             "y_pred_hgb": np.round(pred_clim, 3),
+            "y_pred_ens": np.round(pred_clim, 3),
         })
         tv4_frames.append(frame)
 
@@ -412,9 +535,9 @@ def plot_all_results(df_metrics: pd.DataFrame, artifacts: dict) -> None:
         for bname in ("Persistence", "Climatology"):
             best_mode_rows.append(sub_h[sub_h["model"] == bname])
         if h <= 42:
-            best_mode_rows.append(sub_h[sub_h["mode"] == "A+B (50/50)"])
+            best_mode_rows.append(sub_h[sub_h["mode"].isin(["A+B (50/50)", "A+B (Val-opt)"])])
         elif h <= 72:
-            best_mode_rows.append(sub_h[sub_h["mode"] == "A"])
+            best_mode_rows.append(sub_h[sub_h["mode"].isin(["A", "A (Val-opt)"])])
     df_curve = pd.concat(best_mode_rows, ignore_index=True)
 
     fig, axes = plt.subplots(1, 3, figsize=(16, 4.8))
@@ -424,6 +547,7 @@ def plot_all_results(df_metrics: pd.DataFrame, artifacts: dict) -> None:
         "LinearRegression": ("#E63946", "-", "s"),
         "RandomForest": ("#1D3557", "-", "o"),
         "HistGradientBoosting": ("#2A9D8F", "-", "D"),
+        "Ensemble": ("#D96B27", "-", "*"),
     }
     for ax, (col, title, ylabel) in zip(axes, [
         ("test_mae", "MAE theo chân trời dự báo", "MAE (µg/m³)"),
@@ -472,20 +596,24 @@ def plot_all_results(df_metrics: pd.DataFrame, artifacts: dict) -> None:
 
             ax_ts = axes[row_idx, 0]
             ax_ts.plot(week["target_dt"], week["y_true_pm25"], label="Thực tế", color="#111111", linewidth=2)
-            ax_ts.plot(week["target_dt"], week["y_pred_lr"], label="Linear Regression", color="#E63946", linestyle="--", alpha=0.8)
-            ax_ts.plot(week["target_dt"], week["y_pred_rf"], label="Random Forest", color="#1D3557", linewidth=1.6)
+            ax_ts.plot(week["target_dt"], week["y_pred_lr"], label="Linear Regression", color="#E63946", linestyle="--", alpha=0.75)
+            ax_ts.plot(week["target_dt"], week["y_pred_rf"], label="Random Forest", color="#1D3557", linewidth=1.4, alpha=0.8)
+            if "y_pred_ens" in week.columns:
+                ax_ts.plot(week["target_dt"], week["y_pred_ens"], label="Ensemble (RF+HGB)", color="#D96B27", linewidth=1.8)
             ax_ts.set_title(f"Chuỗi 7 ngày (tháng 01/2026) — Mốc +{h}h")
             ax_ts.set_ylabel("PM2.5 (µg/m³)")
             ax_ts.tick_params(axis="x", rotation=25)
             ax_ts.legend(fontsize=8.5)
 
+            pred_col = "y_pred_ens" if "y_pred_ens" in fr.columns else "y_pred_rf"
+            pred_label = "Ensemble (RF+HGB)" if pred_col == "y_pred_ens" else "Random Forest"
             ax_sc = axes[row_idx, 1]
-            ax_sc.scatter(fr["y_true_pm25"], fr["y_pred_rf"], s=6, alpha=0.2, color="#1D3557", label="Random Forest")
-            lim = max(fr["y_true_pm25"].quantile(0.995), fr["y_pred_rf"].max()) * 1.05
+            ax_sc.scatter(fr["y_true_pm25"], fr[pred_col], s=6, alpha=0.2, color="#1D3557", label=pred_label)
+            lim = max(fr["y_true_pm25"].quantile(0.995), fr[pred_col].max()) * 1.05
             ax_sc.plot([0, lim], [0, lim], "r--", linewidth=1.4, label="Đường lý tưởng y = x")
             ax_sc.set_xlim(0, lim)
             ax_sc.set_ylim(0, lim)
-            ax_sc.set_title(f"Scatter Thực tế vs Random Forest — Mốc +{h}h")
+            ax_sc.set_title(f"Scatter Thực tế vs {pred_label} — Mốc +{h}h")
             ax_sc.set_xlabel("PM2.5 thực tế (µg/m³)")
             ax_sc.set_ylabel("PM2.5 dự đoán (µg/m³)")
             ax_sc.legend(fontsize=8.5)
@@ -525,8 +653,8 @@ def print_markdown_summary(df_metrics: pd.DataFrame) -> None:
     print("|---|---|---|---|---|---|")
     for h in ALL_EVAL_HORIZONS:
         sub = df_metrics[df_metrics["horizon_h"] == h]
-        target_mode = "A+B (50/50)" if h <= 42 else ("A" if h <= 72 else "Baseline")
-        picked = sub[(sub["mode"] == target_mode) | (sub["model"].isin(["Persistence", "Climatology"]))]
+        target_modes = ["A+B (50/50)", "A+B (Val-opt)"] if h <= 42 else (["A", "A (Val-opt)"] if h <= 72 else ["Baseline"])
+        picked = sub[sub["mode"].isin(target_modes) | (sub["model"].isin(["Persistence", "Climatology"]))]
         for r in picked.itertuples(index=False):
             print(
                 f"| +{r.horizon_h}h | {r.model} | {r.mode} | "
@@ -537,40 +665,153 @@ def print_markdown_summary(df_metrics: pd.DataFrame) -> None:
 # ==============================================================================
 # 5. HUẤN LUYỆN ĐẦY ĐỦ 114 MÔ HÌNH & LƯU CHO TV5 (PRODUCTION)
 # ==============================================================================
+def _interp_weights(anchors: Dict[int, Tuple[float, ...]], h: int) -> Tuple[float, ...]:
+    """Nội suy tuyến tính mượt trọng số giữa các mốc neo (anchors) đã học trên Validation."""
+    keys = sorted(anchors)
+    if h <= keys[0]:
+        return anchors[keys[0]]
+    if h >= keys[-1]:
+        return anchors[keys[-1]]
+    for lo, hi in zip(keys, keys[1:]):
+        if lo <= h <= hi:
+            if hi == lo:
+                return anchors[lo]
+            alpha = (h - lo) / (hi - lo)
+            vals = [(1.0 - alpha) * a + alpha * b for a, b in zip(anchors[lo], anchors[hi])]
+            s = sum(vals)
+            return tuple(round(v / s, 4) for v in vals)
+    return anchors[keys[-1]]
+
+
 def export_production_models(prod_model: str, rf_params: dict) -> None:
     """
     Train toàn bộ 72 mô hình Cách A (h=1..72) và 42 mô hình Cách B (h=1..42)
-    trên (Train + Val) hoặc Train, lưu bằng joblib vào models/ để TV5 nạp lên giao diện.
+    trên (Train + Val), lưu bằng joblib vào models/ để TV5 nạp lên giao diện.
+    Hỗ trợ 'ens' (Ensemble RF+HGB cho h<=42, RF+HGB+Ridge cho 43<=h<=72, trọng số học trên Val).
     """
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    print(f"\n=== XUẤT ĐẦY ĐỦ 114 MÔ HÌNH ({prod_model.upper()}) RA {MODELS_DIR} CHO TV5 ===")
+    print(f"\n=== XUẤT ĐẦY ĐỦ 114 MÔ HÌNH ({prod_model.upper()}) RA {MODELS_DIR} CHO TV5 ===", flush=True)
 
     t_start = time.time()
     feature_cols: Dict[str, List[str]] = {}
+    horizon_weights: Dict[str, List[float]] = {}
     total = prep.MAX_H["A"] + prep.MAX_H["B"]
     done = 0
 
-    for mode in ("A", "B"):
-        for h in range(1, prep.MAX_H[mode] + 1):
-            tr, va, _, cols = prep.load_dataset(mode, h)
-            feature_cols[mode] = cols
-            # Khi xuất bản chạy thật cho TV5, có thể fit trên gộp train+val (trước test)
-            train_full = pd.concat([tr, va], axis=0)
+    if prod_model == "ens":
+        ens_rf_params = {**rf_params, "n_estimators": min(100, int(rf_params.get("n_estimators", 100)))}
+        # 1) Học trọng số tổ hợp trên Validation tại các mốc neo, rồi nội suy mượt cho từng h
+        ab_anchors: Dict[int, Tuple[float, ...]] = {}
+        a_anchors: Dict[int, Tuple[float, ...]] = {}
+        print("  Bước 1/2: Học trọng số tổ hợp trên Validation tại 13 mốc neo...", flush=True)
+        for h in [1, 3, 6, 12, 18, 24, 30, 36, 42]:
+            tr_a, va_a, _, cols_a = prep.load_dataset("A", h)
+            tr_b, va_b, _, cols_b = prep.load_dataset("B", h)
+            common_va = va_a.index.intersection(va_b.index)
+            va_ae, va_be = va_a.loc[common_va], va_b.loc[common_va]
+            y_val = va_ae["y_pm25"].to_numpy(dtype=float)
 
-            model = make_model(prod_model, rf_params=rf_params)
-            model.fit(train_full[cols], train_full["y_pm25"])
+            rf_a0 = make_model("rf", rf_params=ens_rf_params, horizon=h).fit(tr_a[cols_a], tr_a["y_pm25"])
+            hgb_a0 = make_model("hgb", horizon=h).fit(tr_a[cols_a], tr_a["y_pm25"])
+            rf_b0 = make_model("rf", rf_params=ens_rf_params, horizon=h).fit(tr_b[cols_b], tr_b["y_pm25"])
+            hgb_b0 = make_model("hgb", horizon=h).fit(tr_b[cols_b], tr_b["y_pm25"])
 
-            fname = f"{prod_model}_{mode}_h{h:02d}.joblib"
-            joblib.dump(model, MODELS_DIR / fname, compress=3)
-            done += 1
-            if done % 15 == 0 or done == total:
-                print(f"  Tiến độ: {done}/{total} mô hình ({time.time() - t_start:.1f}s)")
+            ab_anchors[h] = optimize_ensemble_weights(
+                [
+                    np.clip(rf_a0.predict(va_ae[cols_a]), 0.0, None),
+                    np.clip(rf_b0.predict(va_be[cols_b]), 0.0, None),
+                    np.clip(hgb_a0.predict(va_ae[cols_a]), 0.0, None),
+                    np.clip(hgb_b0.predict(va_be[cols_b]), 0.0, None),
+                ],
+                y_val,
+            )
+        for h in [43, 48, 60, 72]:
+            tr_a, va_a, _, cols_a = prep.load_dataset("A", h)
+            y_val = va_a["y_pm25"].to_numpy(dtype=float)
+            rf_a0 = make_model("rf", rf_params=ens_rf_params, horizon=h).fit(tr_a[cols_a], tr_a["y_pm25"])
+            hgb_a0 = make_model("hgb", horizon=h).fit(tr_a[cols_a], tr_a["y_pm25"])
+            rdg_a0 = make_model("ridge", horizon=h).fit(tr_a[cols_a], tr_a["y_pm25"])
+            a_anchors[h] = optimize_ensemble_weights(
+                [
+                    np.clip(rf_a0.predict(va_a[cols_a]), 0.0, None),
+                    np.clip(hgb_a0.predict(va_a[cols_a]), 0.0, None),
+                    np.clip(rdg_a0.predict(va_a[cols_a]), 0.0, None),
+                ],
+                y_val,
+            )
+        print(f"  Xong trọng số mốc neo sau {time.time() - t_start:.1f}s. Bước 2/2: Huấn luyện 114 mô hình...", flush=True)
+
+        for h in range(1, prep.MAX_H["A"] + 1):
+            tr_a, va_a, _, cols_a = prep.load_dataset("A", h)
+            feature_cols["A"] = cols_a
+            train_full_a = pd.concat([tr_a, va_a], axis=0)
+
+            if h <= prep.MAX_H["B"]:
+                tr_b, va_b, _, cols_b = prep.load_dataset("B", h)
+                feature_cols["B"] = cols_b
+                train_full_b = pd.concat([tr_b, va_b], axis=0)
+
+                w = _interp_weights(ab_anchors, h)
+                w_a_total = w[0] + w[2]
+                w_b_total = w[1] + w[3]
+                horizon_weights[str(h)] = [round(w_a_total, 4), round(w_b_total, 4)]
+
+                inner_a = [w[0] / w_a_total, w[2] / w_a_total] if w_a_total > 0 else [0.5, 0.5]
+                inner_b = [w[1] / w_b_total, w[3] / w_b_total] if w_b_total > 0 else [0.5, 0.5]
+
+                ens_a = VotingRegressor(
+                    [("rf", make_model("rf", rf_params=ens_rf_params, horizon=h)), ("hgb", make_model("hgb", horizon=h))],
+                    weights=inner_a,
+                )
+                ens_a.fit(train_full_a[cols_a], train_full_a["y_pm25"])
+                joblib.dump(ens_a, MODELS_DIR / f"ens_A_h{h:02d}.joblib", compress=3)
+                done += 1
+
+                ens_b = VotingRegressor(
+                    [("rf", make_model("rf", rf_params=ens_rf_params, horizon=h)), ("hgb", make_model("hgb", horizon=h))],
+                    weights=inner_b,
+                )
+                ens_b.fit(train_full_b[cols_b], train_full_b["y_pm25"])
+                joblib.dump(ens_b, MODELS_DIR / f"ens_B_h{h:02d}.joblib", compress=3)
+                done += 1
+            else:
+                w = _interp_weights(a_anchors, h)
+                ens_a = VotingRegressor(
+                    [
+                        ("rf", make_model("rf", rf_params=ens_rf_params, horizon=h)),
+                        ("hgb", make_model("hgb", horizon=h)),
+                        ("ridge", make_model("ridge", horizon=h)),
+                    ],
+                    weights=list(w),
+                )
+                ens_a.fit(train_full_a[cols_a], train_full_a["y_pm25"])
+                joblib.dump(ens_a, MODELS_DIR / f"ens_A_h{h:02d}.joblib", compress=3)
+                done += 1
+
+            if done % 10 == 0 or done == total:
+                print(f"  Tiến độ: {done}/{total} mô hình ({time.time() - t_start:.1f}s)", flush=True)
+    else:
+        for mode in ("A", "B"):
+            for h in range(1, prep.MAX_H[mode] + 1):
+                tr, va, _, cols = prep.load_dataset(mode, h)
+                feature_cols[mode] = cols
+                train_full = pd.concat([tr, va], axis=0)
+
+                model = make_model(prod_model, rf_params=rf_params, horizon=h)
+                model.fit(train_full[cols], train_full["y_pm25"])
+
+                fname = f"{prod_model}_{mode}_h{h:02d}.joblib"
+                joblib.dump(model, MODELS_DIR / fname, compress=3)
+                done += 1
+                if done % 15 == 0 or done == total:
+                    print(f"  Tiến độ: {done}/{total} mô hình ({time.time() - t_start:.1f}s)", flush=True)
 
     meta = {
         "model_type": prod_model,
-        "rf_params": rf_params if prod_model == "rf" else None,
+        "rf_params": rf_params if prod_model in ("rf", "ens") else None,
         "max_horizon": prep.MAX_H,
         "combine_rule": prep.COMBINE_RULE,
+        "horizon_weights": horizon_weights if horizon_weights else None,
         "model_filename_pattern": f"{prod_model}_{{mode}}_h{{h:02d}}.joblib",
         "feature_columns": feature_cols,
         "climatology_path": "data/processed/climatology.csv",
@@ -584,7 +825,7 @@ def export_production_models(prod_model: str, rf_params: dict) -> None:
     (MODELS_DIR / "metadata.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    print(f"Hoàn tất xuất 114 mô hình + metadata.json sau {time.time() - t_start:.1f}s!")
+    print(f"Hoàn tất xuất 114 mô hình + metadata.json sau {time.time() - t_start:.1f}s!", flush=True)
 
 
 # ==============================================================================
@@ -594,11 +835,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="TV3 - Huấn luyện và đánh giá mô hình hồi quy PM2.5")
     parser.add_argument("--skip-tune", action="store_true", help="Bỏ qua bước tune siêu tham số Random Forest")
     parser.add_argument("--export-prod", action="store_true", help="Train đủ 114 mốc (72 A + 42 B) và lưu models/")
+    parser.add_argument("--only-export", action="store_true", help="Chỉ xuất 114 mô hình ra models/ (bỏ qua đánh giá lại)")
     parser.add_argument(
-        "--prod-model", type=str, default="rf", choices=["rf", "hgb", "lr"],
-        help="Loại mô hình xuất ra models/ cho TV5 khi dùng --export-prod (mặc định: rf)",
+        "--prod-model", type=str, default="ens", choices=["ens", "rf", "hgb", "lr"],
+        help="Loại mô hình xuất ra models/ cho TV5 khi dùng --export-prod (mặc định: ens)",
     )
     args = parser.parse_args()
+
+    if args.only_export:
+        export_production_models(args.prod_model, dict(DEFAULT_RF_PARAMS))
+        return
 
     if args.skip_tune:
         rf_params = dict(DEFAULT_RF_PARAMS)
@@ -613,7 +859,7 @@ def main() -> None:
     print_markdown_summary(df_metrics)
 
     print("\nGợi ý kiểm tra liên thông ngay với TV4 (tính AQI & phân loại 5 mức):")
-    print("  python src/aqi.py --eval data/processed/test_predictions.csv --models y_pred_lr y_pred_rf y_pred_hgb")
+    print("  python src/aqi.py --eval data/processed/test_predictions.csv --models y_pred_lr y_pred_rf y_pred_hgb y_pred_ens")
 
     if args.export_prod:
         export_production_models(args.prod_model, rf_params)
